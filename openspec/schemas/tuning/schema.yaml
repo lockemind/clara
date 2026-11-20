@@ -1,0 +1,147 @@
+name: tuning
+version: 2
+description: Quality tuning on local calls - plan (approved before running) → results → specs (often skipped) → tasks
+artifacts:
+  - id: plan
+    generates: plan.md
+    description: Question, metrics, eval set, method, variants and threshold - fixed before anything runs
+    template: plan.md
+    instruction: |
+      Write the plan. Everything here is fixed before any variant runs, so
+      the threshold can't be fitted to the results. First read CLAUDE.md's
+      "Lessons already paid for"; if it already answers the question, stop
+      and say so.
+
+      - **Question**: one sentence.
+      - **Metrics**: primary and guardrails. For each: how it is computed,
+        which direction is better, whether it needs user labels. Counts
+        (lines, speakers, language switches, dropped segments) and runtime
+        need none. Anything like "real speech kept" does: measure.py writes
+        the segments whose keep/drop decision differs from V0 to
+        `~/.config/clara/eval/<change-name>-review.txt`, the user marks each
+        real or fake, and only the counts enter artifacts.
+      - **Eval Set**: labels S1, S2... with only duration, language mix
+        (EN / PT / mixed), track type and why included. Cover EN, PT and
+        mixed, plus one session that is already fine. Write the label ->
+        folder mapping to `~/.config/clara/eval/<change-name>.txt`.
+      - **Method**: `measure.py` in this change's directory (code only),
+        which for each run:
+        - builds a temp CALLS_DIR with a real `.raw/<session>/` directory
+          per session (never a symlinked directory) holding symlinks to its
+          .wav files, a `summary` file containing `off`, and a `done` marker
+          - nothing else, so no run can write into ~/Calls or summarize;
+        - runs ~/.local/share/clara/venv/bin/python with the keys `clara`
+          exports from ~/.config/clara/config (read-only), then CALLS_DIR,
+          KEEP_AUDIO=1 and HF_HUB_OFFLINE=1;
+        - imports transcribe as a module, applies the variant by overriding
+          constants or functions (`t.MIN_AVG_LOGPROB = ...`), silences
+          `t.notify`, and caches `t.transcribe_chunk` and `t.diarize` by
+          audio hash, language and MODEL so filter variants take seconds;
+        - sends pipeline output and logs to files in the temp dir and
+          prints numbers only.
+      - **Variants**: V0 = current code. V1...: the exact change and its
+        direction (e.g. raise MIN_AVG_LOGPROB -1.5 -> -1.2 to drop more).
+      - **Threshold**: the required gain on the primary metric and the
+        allowed movement per guardrail, as numbers, plus the noise band
+        (the difference between two V0 runs).
+
+      Planning may run things - unit tests, scripts in the scratchpad,
+      recordings under CLAUDE.md's test recipe - but never edits tracked
+      files; that is apply's job.
+      Never read transcripts, logs or the mapping file. Finish by asking
+      the user to approve the plan.
+    requires: []
+
+  - id: results
+    generates: results.md
+    description: Measured variants, the choice (or a negative result), spec verdict, affected data
+    template: results.md
+    instruction: |
+      Run the variants with measure.py - only once the user has approved
+      plan.md. Same limits as the plan: no tracked-file edits, no reading
+      call content, writes only to the temp dir and ~/.config/clara/eval/.
+
+      - **Results**: one table, variants x primary metric, guardrails,
+        runtime, meets threshold; per-label rows only where labels disagree.
+      - **Choice**: the variant that meets the threshold, and why. If none
+        does: add `skip_specs: true` to `.openspec.yaml`, write no tasks, and
+        recommend archiving as a negative result (archive will warn that
+        tasks are missing; that is expected). Never move the threshold; if
+        the user does, record it as their decision with the reason.
+      - **Findings & Wrong Turns**: surprises and dead ends; apply appends.
+      - **Spec Impact**: (a) an internal value only (a threshold, a model
+        behind the same behaviour): add `skip_specs: true` to
+        `.openspec.yaml` now; or (b) an observable change (a new drop rule,
+        different labelling, a new config key and its default): the
+        capability (exact path) and requirement to ADD or MODIFY. One line on
+        whether anything new leaves the Mac (default: nothing).
+      - **Affected Data**: would existing transcripts come out differently,
+        for which kind of session, and is reprocessing worth it.
+      - **Docs**: README / ARCHITECTURE section / HOW-IT-WORKS / CLAUDE.md
+        lesson.
+      - **Confirmed After Apply**: leave empty; apply fills it.
+    requires:
+      - plan
+
+  - id: specs
+    generates: "specs/**/*.md"
+    description: Spec deltas from the Spec Impact in results.md (often skipped)
+    template: spec.md
+    instruction: |
+      Write the delta specs that the Spec Impact in results.md asks for. You only get here
+      when `skip_specs` is unset; if the verdict says no spec change, the
+      results.md is inconsistent - fix it there instead of writing specs.
+
+      - One file per capability listed, at `specs/<capability-path>/spec.md`,
+        using the exact existing path (`openspec list --specs`). Read the full
+        spec first: `openspec show "<id>" --type spec`. If no existing
+        capability fits, stop and ask: tuning rarely needs one.
+      - Sections: `## ADDED Requirements`, `## MODIFIED Requirements` (copy
+        the WHOLE existing block, header text unchanged, then edit),
+        `## REMOVED Requirements` (each with **Reason** and **Migration**).
+      - `### Requirement: <name>`, then one behaviour stated with SHALL/MUST,
+        500 characters or fewer.
+      - Every requirement has at least one `#### Scenario:` (exactly four #)
+        with a **WHEN** step and a **THEN** step.
+      - Describe what is observable (files, durations, messages, exit
+        status), never the internal fix or a threshold value.
+    requires:
+      - results
+
+  - id: tasks
+    generates: tasks.md
+    description: Land the variant, re-measure, integration; repair as user-run bullets
+    template: tasks.md
+    instruction: |
+      Break the landing into tasks, in this order:
+      1. **Land**: put the chosen variant into transcribe.py, with unit tests
+         on synthetic input for any pure logic it touches, and the docs
+         named in results.md.
+      2. **Re-measure**: run measure.py against the landed code with no
+         override, on the full eval set; the numbers must be within the noise
+         band of results.md. Record them under Confirmed After Apply.
+      3. **Integration**: per the project tasks rules.
+      Then, only if Affected Data recommends reprocessing, the repair steps
+      under `## After deploy (you run)`.
+
+      Format: group tasks under `## N. Name` headings; each task is a
+      checkbox `- [ ] N.M ...` (only `x` counts as done) that says how it is
+      verified. Tests and docs land in the group whose work needs them.
+      Tasks the user must run are plain bullets under `## After deploy (you
+      run)`, never checkboxes, so they don't block verify or archive.
+      Repair recipe for a transcribed session (there is no reprocess
+      command): rename its `transcribed` marker to `done`, write `off` to its
+      `summary` file unless the user wants a new summary, run `clara
+      process`, then the user keeps or deletes the old .md (the new one is
+      written alongside as `<name>-2.md`).
+    requires:
+      - results
+      - specs
+
+apply:
+  requires: [ tasks ]
+  tracks: tasks.md
+  instruction: |
+    If the re-measurement misses results.md beyond the noise band, stop,
+    note it under Findings & Wrong Turns, and ask the user. Leave "After
+    deploy" bullets for the user.

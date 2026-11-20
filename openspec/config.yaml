@@ -1,0 +1,44 @@
+schema: spec-driven
+
+context: |
+  Clara is a single-user macOS tool: everything runs on-device except optional cloud summaries.
+  Transcripts and audio are private: never put real call content in specs, changes or examples.
+  Never read transcripts, logs or call audio content into the agent's context either; refer to real sessions only by opaque labels (S1, S2...), with the label -> folder mapping in ~/.config/clara/eval/<change-name>.txt, because folder names contain people's names.
+  Speech is English and European Portuguese, often switching mid-call.
+  The repo is not what runs: install.sh copies clara, clara-menu.sh, record.py and transcribe.py to ~/.local/share/clara.
+  Specs describe observable behaviour; ARCHITECTURE.md keeps the how and why.
+
+# Project context (optional)
+# Add only constraints that should guide OpenSpec artifacts and workflows.
+# Include constraints an agent cannot infer by reading the code.
+# Keep general project documentation and discoverable codebase facts out.
+# Example:
+#   context: |
+#     Designs and tasks must cover Windows, macOS, and Linux
+#     Write all artifacts in Spanish
+
+# Per-artifact rules: applied when propose/update-change writes that artifact.
+rules:
+  proposal:
+    - "State whether anything new leaves the Mac (default: nothing). If something does, say what is sent, when, and how the user gives or refuses consent."
+    - "In Impact, name the docs that change (README, ARCHITECTURE by section, HOW-IT-WORKS) and any new config key with its default."
+  specs:
+    - "Anything that can send data off the Mac needs a consent-given and a consent-refused scenario, with the exact message and exit status."
+    - "Behaviour that depends on language gets English, Portuguese and mixed-language scenarios."
+  design:
+    - "End with a \"Findings & wrong turns\" section, filled in during apply."
+    - "In Migration Plan, say what happens to existing transcripts in ~/Calls and pending sessions in ~/Calls/.raw, including after a rollback."
+  tasks:
+    - "The final integration group runs the unit tests with ~/.local/share/clara/venv, bash -n on each edited shell script, and openspec validate --all --strict, then copies the changed files to ~/.local/share/clara/ and runs an end-to-end check with a temp XDG_CONFIG_HOME and CALLS_DIR and SUMMARY=\"off\"."
+    - "Manual checks (menu, dialogs, audio) are written as concrete action -> expected result steps."
+
+# Per-operation guidance: advisory, so anything that must happen is also a tasks rule.
+operations:
+  apply:
+    guidance:
+      - "Run every end-to-end check with the temp-config recipe in CLAUDE.md. Never touch ~/Calls or ~/.config/clara (except ~/.config/clara/eval/, which bugfix and tuning changes write), never trigger a cloud summary unless a task asks for one, and switch the system output back to the headset afterwards."
+      - "Copy into ~/.local/share/clara/ only after the unit tests pass and not during a call, and say when you did."
+  archive:
+    guidance:
+      - "Before archiving, run openspec validate --all --strict and diff -q clara, clara-menu.sh, record.py and transcribe.py against ~/.local/share/clara/. Report any differences instead of quietly copying."
+      - "Add or update the change's row in docs/initiatives/README.md, linking to the artifact that holds its findings under openspec/changes/archive/: design.md (spec-driven), investigation.md (bugfix) or results.md (tuning)."

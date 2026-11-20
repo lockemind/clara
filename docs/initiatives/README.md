@@ -1,0 +1,14 @@
+# Initiatives
+
+One file per investigation or plan: what prompted it, what we found, what we did, what's left. Work that changes behaviour is an OpenSpec change (`openspec/changes/`), with a row here linking to it. Name files `YYYY-MM-DD-short-slug.md` and add a line below, newest first.
+
+Sections: **Status** (open / done / dropped), **Problem**, **Findings**, **Changes** (commits), **Verification**, **Follow-ups**.
+
+| Date | Initiative | Status |
+|---|---|---|
+| 2026-11-20 | [Path to a public Clara](2026-11-20-public-release-path.md) | open |
+| 2026-11-18 | [Summarize a call from the menu](../../openspec/changes/archive/2026-11-18-add-summarize-from-menu/design.md) (OpenSpec change) | done (follow-ups open) |
+| 2026-11-12 | [Import recordings](../../openspec/changes/archive/2026-11-17-add-audio-import/design.md) (OpenSpec change) | done (follow-ups open) |
+| 2026-11-06 | [Adopt OpenSpec](2026-11-06-openspec-adoption.md) | done (follow-ups open) |
+| 2026-10-27 | [Menu bar start/stop](2026-10-27-menu-bar.md) | done (follow-ups open) |
+| 2026-10-27 | [Garbled call track](2026-10-27-garbled-call-track.md) | done (follow-ups open) |

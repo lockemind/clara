@@ -1,0 +1,131 @@
+name: bugfix
+version: 2
+description: Bug fix - report → investigation → specs (often skipped) → tasks, reproduce first
+artifacts:
+  - id: report
+    generates: report.md
+    description: What is broken, how to reproduce it, what should happen instead
+    template: report.md
+    instruction: |
+      Write the bug report: the observable problem, no theories about cause.
+
+      - **Symptom**: what was seen, in which stage (record, process, name,
+        summarize, menu, install), how often.
+      - **Reproduction**: minimal steps with CLAUDE.md's test recipe and
+        synthetic audio (ffmpeg sine, `say`). Run it if it takes a few
+        minutes; otherwise mark it unrun. If only real sessions show the bug,
+        call them S1, S2... and write the label -> folder mapping to
+        `~/.config/clara/eval/<change-name>.txt` (folder names contain
+        people's names). Add environment details only if they matter (device
+        types, not device names).
+      - **Expected vs Actual**: cite the requirement (capability + name), or
+        say the specs are silent. If Clara never had the expected behaviour,
+        this is a feature: stop and suggest a spec-driven change.
+      - **Severity**: audio lost (unrecoverable) or transcript wrong
+        (repairable from ~/Calls/.raw).
+
+      If nothing reproduces it and no session shows it, stop and suggest a
+      docs/initiatives note until it does.
+    requires: []
+
+  - id: investigation
+    generates: investigation.md
+    description: Hypotheses with evidence, root cause, fix, spec verdict, affected data
+    template: investigation.md
+    instruction: |
+      Find the root cause and choose the fix.
+
+      Planning may run things - unit tests, scripts in the scratchpad,
+      recordings under CLAUDE.md's test recipe - but never edits tracked
+      files; that is apply's job.
+
+      - **Hypotheses**: first, each relevant item of CLAUDE.md's "Lessons
+        already paid for", ruled in or out. Then H1, H2...: test, result,
+        verdict (confirmed / ruled out / untested). Keep ruled-out ones; apply
+        appends more, marked "(apply)".
+      - **Root Cause**: file and function, and why it produces the symptom.
+        If confirming it needs a code change (logging, an assertion), say
+        so: this becomes a diagnostic change whose tasks add the
+        instrumentation and collect evidence, and a follow-up change fixes.
+      - **Fix**: the change and rejected alternatives. One line on whether
+        anything new leaves the Mac (default: nothing), one on which docs
+        change (README, ARCHITECTURE section, HOW-IT-WORKS, a CLAUDE.md
+        lesson if someone would plausibly repeat the mistake).
+      - **Spec Impact**: exactly one of
+        (a) spec right, code wrong: add `skip_specs: true` to the change's
+            `.openspec.yaml` now, and name the requirement the reproduce
+            check guards;
+        (b) spec silent: the capability (exact path) that gets an ADDED
+            requirement or scenario;
+        (c) spec wrong: the capability and requirement to MODIFY.
+      - **Affected Data**: which past sessions or transcripts are wrong and
+        how to recognise them (labels or criteria, never names), or "none"
+        and why.
+    requires:
+      - report
+
+  - id: specs
+    generates: "specs/**/*.md"
+    description: Spec deltas from the Spec Impact in investigation.md (often skipped)
+    template: spec.md
+    instruction: |
+      Write the delta specs that the Spec Impact in investigation.md asks for. You only get here
+      when `skip_specs` is unset; if the verdict says no spec change, the
+      investigation.md is inconsistent - fix it there instead of writing specs.
+
+      - One file per capability listed, at `specs/<capability-path>/spec.md`,
+        using the exact existing path (`openspec list --specs`). Read the full
+        spec first: `openspec show "<id>" --type spec`. If no existing
+        capability fits, stop and ask: a bug needing a new capability is probably a feature.
+      - Sections: `## ADDED Requirements`, `## MODIFIED Requirements` (copy
+        the WHOLE existing block, header text unchanged, then edit),
+        `## REMOVED Requirements` (each with **Reason** and **Migration**).
+      - `### Requirement: <name>`, then one behaviour stated with SHALL/MUST,
+        500 characters or fewer.
+      - Every requirement has at least one `#### Scenario:` (exactly four #)
+        with a **WHEN** step and a **THEN** step.
+      - Describe what is observable (files, durations, messages, exit
+        status), never the internal fix or a threshold value.
+    requires:
+      - investigation
+
+  - id: tasks
+    generates: tasks.md
+    description: Reproduce, fix, integration; repair as user-run bullets
+    template: tasks.md
+    instruction: |
+      Break the fix into tasks, in this order:
+      1. **Reproduce**: a check that fails on today's code - a unit test in
+         tests/test_transcribe.py when the logic is pure, else a scripted
+         check with synthetic audio. The task says to run it and see it
+         FAIL. (Diagnostic change: add the instrumentation and collect the
+         evidence instead, then stop.)
+      2. **Fix**: make the check pass; land the docs named in the
+         investigation.
+      3. **Integration**: per the project tasks rules. If the reproduce check
+         is already the end-to-end recipe, reuse it instead of running both.
+      Then, only if Affected Data lists anything, the repair steps under
+      `## After deploy (you run)`.
+
+      Format: group tasks under `## N. Name` headings; each task is a
+      checkbox `- [ ] N.M ...` (only `x` counts as done) that says how it is
+      verified. Tests and docs land in the group whose work needs them.
+      Tasks the user must run are plain bullets under `## After deploy (you
+      run)`, never checkboxes, so they don't block verify or archive.
+      Repair recipe for a transcribed session (there is no reprocess
+      command): rename its `transcribed` marker to `done`, write `off` to its
+      `summary` file unless the user wants a new summary, run `clara
+      process`, then the user keeps or deletes the old .md (the new one is
+      written alongside as `<name>-2.md`).
+    requires:
+      - investigation
+      - specs
+
+apply:
+  requires: [ tasks ]
+  tracks: tasks.md
+  instruction: |
+    Run the reproduce check before changing code. If it passes on the
+    unfixed code, stop: add it to Hypotheses as "(apply)" and ask the user.
+    Log every approach that fails the same way. Leave "After deploy"
+    bullets for the user.

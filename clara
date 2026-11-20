@@ -1,0 +1,326 @@
+#!/usr/bin/env bash
+# clara — record calls locally (your mic + system audio as separate tracks)
+# and transcribe them on-device after the call. Bilingual EN/PT.
+#
+#   clara start ["title"]   start recording; add --private (local summary), --cloud or --no-summary
+#   clara stop              stop recording, transcribe in the background
+#   clara status            show what's recording / waiting
+#   clara process           transcribe anything pending, in the foreground
+#   clara import PATH…      transcribe audio files or folders (e.g. phone recordings); flags as on start
+#   clara name CALL WHO NAME  name a speaker (WHO: e.g. "Speaker 2"); known by voice next time
+#   clara voices            list the voices Clara knows
+#   clara summarize CALL    write a call's summary; add --private (local model) or --cloud,
+#                           --overwrite to replace one, --allow-cloud, --background
+#   clara devices           list audio input devices
+#   clara doctor            check the setup (tools, audio devices, model)
+set -euo pipefail
+
+APP_DIR="${CLARA_APP_DIR:-$HOME/.local/share/clara}"
+CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/clara/config"
+VOICES_FILE="${CONFIG_FILE%/*}/voices.json"          # known voices, filled by `clara name`
+
+# ---- defaults (override in the config file) --------------------------------
+CALLS_DIR="$HOME/Calls"                       # transcripts land here
+MIC_DEVICE="default"                          # your mic ("default" = system input)
+CAPTURE_DEVICE="BlackHole 2ch"                # where the other side's audio is captured
+CALL_OUTPUT="Calls Output"                    # Multi-Output Device (headphones + BlackHole)
+SWITCH_OUTPUT=1                               # auto-switch system output while recording
+MODEL="mlx-community/whisper-large-v3-mlx"
+LANGS="en,pt"
+PROMPT=""                                     # optional vocabulary hint, e.g. names/jargon
+KEEP_AUDIO=0
+SILENCE_CHECK_SECONDS=30                      # warn if a track is still silent by then (0 = off)
+DIARIZE=1                                     # tell the remote speakers apart (Speaker 1, 2…)
+SUMMARY="cloud"                               # summary after each call: cloud (Claude), local or off
+SUMMARY_MODEL="claude-opus-5-5"               # Claude model for cloud summaries
+SUMMARY_CLAUDE_CONFIG_DIR=""                  # Claude account for cloud summaries, e.g. "$HOME/.claude-work" ("" = claude's default)
+LOCAL_SUMMARY_MODEL="mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit"  # MLX model for --private
+# shellcheck source=/dev/null
+[[ -f "$CONFIG_FILE" ]] && source "$CONFIG_FILE"
+
+RAW_DIR="$CALLS_DIR/.raw"
+STATE="$RAW_DIR/.current"
+mkdir -p "$RAW_DIR"
+
+die()    { echo "clara: $*" >&2; exit 1; }
+notify() { osascript -e "display notification \"$1\" with title \"Clara\"" >/dev/null 2>&1 || true; }
+
+current_session() { [[ -f "$STATE" ]] && [[ -d "$(cat "$STATE")" ]] && cat "$STATE"; }
+is_running()      { [[ -f "$1/record.pid" ]] && kill -0 "$(cat "$1/record.pid")" 2>/dev/null; }
+
+restore_output() {
+  local s="$1"
+  if [[ -s "$s/prev_output" ]] && command -v SwitchAudioSource >/dev/null; then
+    SwitchAudioSource -t output -s "$(cat "$s/prev_output")" >/dev/null 2>&1 || true
+  fi
+}
+
+# True while a track holds nothing but digital silence: BlackHole got no audio, or the
+# mic delivers zeros (no microphone permission, or an input device that sends nothing).
+track_silent() {
+  local f="$1/$2"
+  [[ -f "$f" ]] || return 0
+  [[ $(tail -c +4097 "$f" | LC_ALL=C tr -d '\000' | head -c 1 | wc -c) -eq 0 ]]
+}
+
+# Notify once if nothing from the call has been captured a while into the recording.
+watch_silence() {
+  local session="$1"
+  [[ "$SILENCE_CHECK_SECONDS" -gt 0 ]] || return 0
+  (
+    trap '' HUP
+    sleep "$SILENCE_CHECK_SECONDS"
+    [[ "$(cat "$STATE" 2>/dev/null)" == "$session" ]] && is_running "$session" || exit 0
+    track_silent "$session" others.wav \
+      && notify "No call audio captured yet — is the output set to '$CALL_OUTPUT'?"
+    track_silent "$session" me.wav \
+      && notify "Your mic is recording silence — check the input device and microphone permission"
+  ) >/dev/null 2>&1 &
+}
+
+start_processing() {
+  export CALLS_DIR MODEL LANGS PROMPT KEEP_AUDIO DIARIZE VOICES_FILE SUMMARY SUMMARY_MODEL SUMMARY_CLAUDE_CONFIG_DIR LOCAL_SUMMARY_MODEL
+  HF_HUB_OFFLINE=1 nohup caffeinate -i "$APP_DIR/venv/bin/python" "$APP_DIR/transcribe.py" --pending \
+    >>"$RAW_DIR/process.log" 2>&1 &
+}
+
+cmd_start() {
+  local current
+  if current=$(current_session); then
+    if is_running "$current"; then die "already recording: $(basename "$current")"; fi
+    # previous recording died (crash, reboot…) — transcribe what we have
+    restore_output "$current"
+    touch "$current/done"; rm -f "$STATE"
+    start_processing
+    echo "Previous recording ended unexpectedly; transcribing what was captured."
+  fi
+
+  local summary="$SUMMARY" words=() a
+  for a in "$@"; do
+    case "$a" in
+      --private)    summary=local ;;
+      --cloud)      summary=cloud ;;
+      --no-summary) summary=off ;;
+      --*)          die "unknown option: $a" ;;
+      *)            words+=("$a") ;;
+    esac
+  done
+  local title="${words[*]:-call}" slug base session n=2
+  slug=$(printf '%s' "$title" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+|-+$//g')
+  base="$RAW_DIR/$(date +%Y-%m-%d_%H%M)_${slug:-call}"
+  session="$base"
+  while [[ -e "$session" ]]; do session="$base-$n"; n=$((n + 1)); done
+  mkdir -p "$session"
+  printf '%s\n' "$title" >"$session/title"
+  echo "$summary" >"$session/summary"
+  date +%s >"$session/started"
+
+  if [[ "$SWITCH_OUTPUT" == 1 ]] && command -v SwitchAudioSource >/dev/null; then
+    local out; out=$(SwitchAudioSource -c -t output 2>/dev/null || true)
+    if [[ "$out" == "$CALL_OUTPUT" ]]; then
+      # stuck on CALL_OUTPUT (an earlier stop couldn't restore): go back to the headset instead,
+      # i.e. the current input when it's also an output. Otherwise leave the output as it is.
+      out=$(SwitchAudioSource -c -t input 2>/dev/null || true)
+      grep -qxF -- "$out" < <(SwitchAudioSource -a -t output 2>/dev/null) || out=""
+    fi
+    [[ -n "$out" ]] && echo "$out" >"$session/prev_output"
+    if ! SwitchAudioSource -t output -s "$CALL_OUTPUT" >/dev/null 2>&1; then
+      echo "warning: couldn't switch output to '$CALL_OUTPUT' — the other side won't be captured unless audio goes through $CAPTURE_DEVICE (check with: clara doctor)" >&2
+      notify "Couldn't switch output to '$CALL_OUTPUT' — the other side may not be recorded"
+    fi
+  fi
+
+  nohup "$APP_DIR/venv/bin/python" "$APP_DIR/record.py" "$session" "$MIC_DEVICE" "$CAPTURE_DEVICE" \
+    >"$session/record.log" 2>&1 &
+  echo $! >"$session/record.pid"
+  echo "$session" >"$STATE"
+
+  sleep 1.5
+  if ! is_running "$session"; then
+    cat "$session/record.log" >&2
+    restore_output "$session"; rm -rf "$session"; rm -f "$STATE"
+    die "recording failed to start (check device names with: clara devices)"
+  fi
+  echo "● Recording $(basename "$session") (summary: $summary) — stop with: clara stop"
+  notify "Recording started"
+  watch_silence "$session"
+}
+
+cmd_stop() {
+  local session pid
+  session=$(current_session) || die "not recording"
+  pid=$(cat "$session/record.pid")
+  kill -TERM "$pid" 2>/dev/null || true          # the recorder closes the WAVs on TERM
+  for _ in $(seq 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
+  kill -0 "$pid" 2>/dev/null && kill -KILL "$pid"
+  restore_output "$session"
+  date +%s >"$session/ended"
+  touch "$session/done"
+  rm -f "$STATE"
+  echo "■ Stopped. Transcribing in the background → $CALLS_DIR/$(basename "$session").md"
+  notify "Recording stopped — transcribing"
+  start_processing
+}
+
+cmd_status() {
+  local session
+  if session=$(current_session) && is_running "$session"; then
+    local secs=$(( $(date +%s) - $(cat "$session/started") ))
+    printf '● Recording %s (%dm%02ds)\n' "$(basename "$session")" $((secs/60)) $((secs%60))
+    if track_silent "$session" others.wav; then echo "  no call audio captured so far — is the output set to '$CALL_OUTPUT'?"; fi
+    if track_silent "$session" me.wav; then echo "  your mic is recording silence — check the input device and microphone permission"; fi
+  elif [[ -n "${session:-}" ]]; then
+    echo "The last recording ended unexpectedly — run: clara stop  (to transcribe what was captured)"
+  else
+    echo "Not recording."
+  fi
+  local pending failed
+  pending=$(find "$RAW_DIR" -mindepth 2 -maxdepth 2 -name done 2>/dev/null | wc -l | tr -d ' ')
+  failed=$(find "$RAW_DIR" -mindepth 2 -maxdepth 2 -name failed 2>/dev/null | wc -l | tr -d ' ')
+  [[ "$pending" != 0 ]] && echo "$pending recording(s) waiting for / in transcription (log: $RAW_DIR/process.log)"
+  [[ "$failed" != 0 ]] && echo "$failed recording(s) failed to transcribe — retry with: clara process"
+  return 0
+}
+
+cmd_process() {
+  export CALLS_DIR MODEL LANGS PROMPT KEEP_AUDIO DIARIZE VOICES_FILE SUMMARY SUMMARY_MODEL SUMMARY_CLAUDE_CONFIG_DIR LOCAL_SUMMARY_MODEL
+  HF_HUB_OFFLINE=1 caffeinate -i "$APP_DIR/venv/bin/python" "$APP_DIR/transcribe.py" --pending --retry-failed
+}
+
+cmd_import() {
+  local summary="$SUMMARY" paths=() a out rc=0
+  for a in "$@"; do
+    case "$a" in
+      --private)    summary=local ;;
+      --cloud)      summary=cloud ;;
+      --no-summary) summary=off ;;
+      --*)          die "unknown option: $a" ;;
+      *)            paths+=("$a") ;;
+    esac
+  done
+  [[ ${#paths[@]} -gt 0 ]] || { echo 'Usage: clara import [--private|--cloud|--no-summary] FILE_OR_FOLDER…   (the originals are copied, never changed)'; exit 1; }
+  export CALLS_DIR
+  out=$("$APP_DIR/venv/bin/python" "$APP_DIR/transcribe.py" --import --summary "$summary" "${paths[@]}") || rc=$?
+  echo "$out"
+  local last=${out##*$'\n'}
+  notify "$last"
+  if [[ "$last" =~ ^Imported\ ([1-9][0-9]*), ]]; then
+    local current
+    if current=$(current_session) && is_running "$current"; then
+      echo "A call is being recorded: these will be transcribed after it (clara stop)."
+    else
+      echo "Transcribing in the background → $CALLS_DIR (log: $RAW_DIR/process.log)"
+      start_processing
+    fi
+  fi
+  return "$rc"
+}
+
+cmd_name() {
+  [[ $# == 3 ]] || { echo 'Usage: clara name CALL "Speaker 2" "Their Name"   (CALL: the transcript name, e.g. 2026-10-22_1432_standup)'; exit 1; }
+  export CALLS_DIR VOICES_FILE
+  "$APP_DIR/venv/bin/python" "$APP_DIR/transcribe.py" --name "$@"
+  if [[ -f "$CALLS_DIR/${1%.md}.summary.md" ]]; then
+    echo "The summary still uses the old name — rewrite it with: clara summarize ${1%.md} --overwrite"
+  fi
+}
+
+cmd_summarize() {
+  local call="" mode="$SUMMARY" flags=() a
+  [[ "$mode" == off ]] && mode=cloud          # off only stops the automatic summary
+  for a in "$@"; do
+    case "$a" in
+      --private) mode=local ;;
+      --cloud)   mode=cloud ;;
+      --allow-cloud|--overwrite|--background) flags+=("$a") ;;   # checked in transcribe.py
+      --*)       die "unknown option: $a" ;;
+      *)         call="$a" ;;
+    esac
+  done
+  [[ -n "$call" ]] || { cat <<'EOF'
+Usage: clara summarize CALL [--private|--cloud] [--overwrite] [--allow-cloud] [--background]
+  CALL           the transcript name, e.g. 2026-10-22_1432_standup
+  --overwrite    replace an existing summary (otherwise exit 4)
+  --allow-cloud  send a call recorded as private or with no summary to Claude (otherwise asks, or exit 3)
+  --background   check now, write the summary in the background and notify
+EOF
+    exit 1; }
+  export CALLS_DIR SUMMARY_MODEL SUMMARY_CLAUDE_CONFIG_DIR LOCAL_SUMMARY_MODEL
+  HF_HUB_OFFLINE=1 "$APP_DIR/venv/bin/python" "$APP_DIR/transcribe.py" --summarize "$call" "$mode" ${flags[@]+"${flags[@]}"}
+}
+
+cmd_voices() { export CALLS_DIR VOICES_FILE; "$APP_DIR/venv/bin/python" "$APP_DIR/transcribe.py" --voices; }
+
+cmd_devices() { ffmpeg -hide_banner -f avfoundation -list_devices true -i "" 2>&1 | sed -n '/audio devices/,$p'; }
+
+doc_ok()   { echo "  ✓ $*"; }
+doc_fail() { echo "  ✗ $*"; bad=1; }
+
+cmd_doctor() {
+  local bad=0 devices outputs model_dir
+  if command -v ffmpeg >/dev/null; then
+    doc_ok "ffmpeg"
+    devices=$(cmd_devices || true)
+    if grep -qF "] $CAPTURE_DEVICE" <<<"$devices"; then doc_ok "capture device '$CAPTURE_DEVICE'"
+    else doc_fail "capture device '$CAPTURE_DEVICE' not found — install BlackHole, or log out and back in"; fi
+    if [[ "$MIC_DEVICE" == default ]] || grep -qF "] $MIC_DEVICE" <<<"$devices"; then doc_ok "mic '$MIC_DEVICE'"
+    else doc_fail "mic '$MIC_DEVICE' not found — see: clara devices"; fi
+  else
+    doc_fail "ffmpeg not found — brew install ffmpeg"
+  fi
+
+  if [[ "$SWITCH_OUTPUT" == 1 ]]; then
+    if command -v SwitchAudioSource >/dev/null; then
+      outputs=$(SwitchAudioSource -a -t output 2>/dev/null || true)
+      if grep -qxF "$CALL_OUTPUT" <<<"$outputs"; then doc_ok "output device '$CALL_OUTPUT'"
+      else doc_fail "output device '$CALL_OUTPUT' not found — create the Multi-Output Device in Audio MIDI Setup (README, step 2)"; fi
+    else
+      doc_fail "SwitchAudioSource not found — brew install switchaudio-osx"
+    fi
+  fi
+
+  if [[ -x "$APP_DIR/venv/bin/python" && -f "$APP_DIR/transcribe.py" ]]; then doc_ok "transcriber in $APP_DIR"
+  else doc_fail "transcriber not installed in $APP_DIR — run ./install.sh"; fi
+
+  model_dir="${HF_HOME:-$HOME/.cache/huggingface}/hub/models--${MODEL//\//--}"
+  if [[ -d "$MODEL" || -d "$model_dir" ]]; then doc_ok "model $MODEL"
+  else doc_fail "model $MODEL not downloaded — run ./install.sh"; fi
+
+  if [[ "$DIARIZE" == 1 ]]; then
+    local diar_dir="${HF_HOME:-$HOME/.cache/huggingface}/hub/models--pyannote--speaker-diarization-community-1"
+    if [[ -d "$diar_dir/snapshots" ]]; then doc_ok "speaker model"
+    else doc_fail "speaker model not downloaded — README, \"Telling speakers apart\""; fi
+  fi
+
+  local local_dir="${HF_HOME:-$HOME/.cache/huggingface}/hub/models--${LOCAL_SUMMARY_MODEL//\//--}"
+  local claude account
+  claude=$(command -v claude || echo "$HOME/.local/bin/claude")
+  if [[ -x "$claude" ]]; then
+    # Logged in for the account Clara uses (SUMMARY_CLAUDE_CONFIG_DIR), not just for this shell.
+    account=$(CLAUDE_CONFIG_DIR="${SUMMARY_CLAUDE_CONFIG_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}}" "$claude" auth status 2>/dev/null \
+      | sed -nE 's/.*"loggedIn": *(true|false).*/\1/p; s/.*"email": *"([^"]*)".*/\1/p' | paste -sd ' ' - || true)  # auth status exits 1 when logged out
+    if [[ "$account" == true* ]]; then doc_ok "Claude account for cloud summaries: ${account#true }"
+    elif [[ "$SUMMARY" == cloud ]]; then doc_fail "claude is not logged in for cloud summaries — set SUMMARY_CLAUDE_CONFIG_DIR (e.g. \"\$HOME/.claude-work\"), or log in: claude auth login"
+    else echo "  · claude is not logged in (only needed for cloud summaries)"; fi
+  elif [[ "$SUMMARY" == cloud ]]; then doc_fail "claude CLI not found — install Claude Code, or set SUMMARY=local or off"
+  else echo "  · claude CLI not found (only needed for cloud summaries)"; fi
+  if [[ -d "$LOCAL_SUMMARY_MODEL" || -d "$local_dir/snapshots" ]]; then doc_ok "local summary model"
+  elif [[ "$SUMMARY" == local ]]; then doc_fail "local summary model not downloaded — README, \"Summaries\""
+  else echo "  · local summary model not downloaded (only needed for --private)"; fi
+
+  if [[ "$bad" == 0 ]]; then echo "All good."; else return 1; fi
+}
+
+case "${1:-}" in
+  start)   shift; cmd_start "$@" ;;
+  stop)    cmd_stop ;;
+  status)  cmd_status ;;
+  process) cmd_process ;;
+  import)  shift; cmd_import "$@" ;;
+  name)    shift; cmd_name "$@" ;;
+  voices)  cmd_voices ;;
+  summarize) shift; cmd_summarize "$@" ;;
+  devices) cmd_devices ;;
+  doctor)  cmd_doctor ;;
+  *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

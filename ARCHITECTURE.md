@@ -1,0 +1,405 @@
+# Clara — Architecture & Logic
+
+A local-only pipeline for macOS (Apple Silicon). It records calls from any app and turns them into bilingual (EN/PT) Markdown transcripts. Recording, speech detection, language detection and transcription all run on-device, and audio never leaves the machine. The one exception is the optional summary (5.9): by default Claude writes it from the transcript text, and `--private` keeps that local too.
+
+This document describes how the current version works, why it was built that way, and where to extend it.
+
+---
+
+## 1. Goals & constraints
+
+| Requirement | Consequence for the design |
+|---|---|
+| Works with **any** call app (Zoom, Teams, Meet, Slack, WhatsApp…) | Capture at the OS audio level, not through app integrations or bots |
+| **No remote software**, everything local | Whisper runs on-device via MLX; the model is downloaded once and then used offline (`HF_HUB_OFFLINE=1`) |
+| Calls are mostly **English, some Portuguese, with frequent switching** | Language is scored **per speech chunk** and chosen **per speaker** over the whole call, not once per file |
+| Calls often have **several remote people** | The call track is diarized locally (pyannote), so they get separate labels |
+| Processing can happen **after** the call | Recording and transcription are fully decoupled. Accuracy is preferred over speed (large-v3, not turbo) |
+| **Audio is not kept** | The session folder is deleted after the transcript is written successfully. It is kept only on failure, so it can be retried |
+| Apple Silicon Mac | MLX (Metal GPU) for Whisper. Homebrew for system dependencies |
+
+Non-goals (for now): real-time transcription, cloud sync, multi-device use.
+
+---
+
+## 2. Components
+
+```
+clara/
+├── clara           # Bash CLI: start/stop recording, status, manual processing, device listing
+├── clara-menu.sh   # SwiftBar plugin: recording state in the menu bar, Start… dialog, Stop
+├── transcribe.py   # Python: VAD → per-chunk language detection → Whisper → merge → Markdown
+├── install.sh      # Homebrew deps, venv, config file, model warm-up, symlink into ~/.local/bin
+├── requirements.txt # pinned Python dependencies, installed into the venv
+├── tests/          # unit tests for the pure logic in transcribe.py (unittest, no audio or model)
+└── README.md       # User-facing setup and usage
+```
+
+Runtime dependencies:
+
+| Dependency | Role |
+|---|---|
+| `sounddevice` (PortAudio) | `record.py` records two audio inputs into two WAV files |
+| `ffmpeg` | Decodes the WAVs for Python, and lists devices for `clara devices` |
+| **BlackHole 2ch** | Virtual audio device that receives the call app's output so it can be recorded |
+| Multi-Output Device "Calls Output" (created manually in Audio MIDI Setup) | Sends system audio to your headphones **and** BlackHole at the same time |
+| `SwitchAudioSource` | Switches the system output to "Calls Output" on start and restores it on stop |
+| `mlx-whisper` | Whisper inference on the Apple GPU |
+| `silero-vad` (+ PyTorch) | Voice activity detection, used to split audio at pauses |
+| `pyannote.audio` | Speaker diarization of the call track (`speaker-diarization-community-1`, gated on Hugging Face, downloaded once) |
+| `caffeinate` | Keeps the Mac awake while transcription runs |
+| `osascript` | macOS notifications |
+
+Installed layout:
+
+```
+~/.local/share/clara/              # app: clara, transcribe.py, venv/
+~/.local/bin/clara                 # symlink → app/clara
+~/.config/clara/config             # bash-sourced config
+~/.cache/huggingface/hub/          # Whisper model (~3 GB) and the pyannote speaker model
+~/Calls/                           # transcripts (*.md)
+~/Calls/.raw/                      # in-flight sessions, lock, process.log
+```
+
+---
+
+## 3. End-to-end flow
+
+```mermaid
+flowchart LR
+  A[clara start] --> B[switch output → Calls Output]
+  B --> C[record.py: mic → me.wav<br/>BlackHole → others.wav]
+  C --> D[clara stop]
+  D --> E[SIGTERM record.py, restore output,<br/>write ended + done marker]
+  E --> F[background: transcribe.py --pending]
+  F --> G[per track: decode → VAD chunks<br/>call track: + diarization]
+  G --> H[score language per chunk → choose per speaker → transcribe]
+  H --> I[merge both tracks by timestamp]
+  I --> J[write ~/Calls/&lt;session&gt;.md]
+  J --> K[delete session folder + notify]
+```
+
+---
+
+## 4. Recording (`clara`)
+
+### 4.1 Audio routing
+
+- **Me track:** `MIC_DEVICE` (default `"default"`, meaning the system input) goes to `me.wav`.
+- **Others track:** the call app plays into the system output. That output is "Calls Output", which feeds both your headphones and BlackHole. `CAPTURE_DEVICE` ("BlackHole 2ch") goes to `others.wav`.
+
+Recording the two sides as **separate tracks** is the key decision:
+
+- Attribution between "Me" and the remote side is free and exact. Diarization only has to separate the remote people, on a track that never contains your voice.
+- Language detection runs on each side independently. This matters when you speak Portuguese while the client speaks English.
+- A silent track is easy to detect and report, for example when the output routing was wrong.
+
+Assumption: you wear **headphones**. With speakers, the other side bleeds into the mic and is transcribed twice.
+
+### 4.2 Recorder (`record.py`)
+
+`record.py SESSION MIC_DEVICE CAPTURE_DEVICE` opens two PortAudio input streams in one process, started together so both tracks share a start time. `MIC_DEVICE="default"` is the system input.
+
+- Each track is mono 16-bit PCM at the device's own rate (16 kHz for a Bluetooth headset mic, 44.1 or 48 kHz for BlackHole). The transcriber resamples to 16 kHz when it decodes, so the device's rate is never changed.
+- ffmpeg's avfoundation input used to do this job, but it silently dropped 5–10% of the BlackHole audio in pieces of about 12 ms, at any sample rate or queue size. The call track came out shorter than the mic track and, on bad days, garbled. PortAudio reads every sample.
+- The process runs under `nohup` in the background. Its PID is written to `<session>/record.pid`, and the device names and rates go to `record.log`.
+- Stopping sends **SIGTERM**: the recorder writes what is still queued and closes the WAVs. If it hasn't exited after about 10 s, it gets SIGKILL. The `wave` module rewrites the header on every write, so even a killed recording stays readable.
+
+### 4.3 Session folder & state machine
+
+```
+~/Calls/.raw/
+├── .current                         # path of the session being recorded (exists only while recording)
+├── .lock                            # flock held by the running transcriber
+├── process.log
+├── imported.tsv                     # imported files: sha256 <TAB> session <TAB> original path (append-only)
+└── 2026-10-12_1540_client-sync/
+    ├── title          # raw title as typed
+    ├── started        # epoch seconds
+    ├── ended          # epoch seconds (written on stop)
+    ├── prev_output    # output to restore on stop: the one before recording, or the headset if that was already Calls Output
+    ├── summary        # cloud, local or off (from SUMMARY or the start flags)
+    ├── record.pid / record.log
+    ├── me.wav / others.wav
+    ├── mixed.<ext>    # instead of the WAVs: an imported recording, copied as is (m4a, mp3…)
+    ├── done           # marker: recording finished, ready to transcribe
+    ├── attempts       # number of transcription tries so far
+    └── failed         # marker + repr(exception), if transcription failed
+```
+
+Session states, derived from which marker files exist:
+
+| State | Condition | What happens next |
+|---|---|---|
+| Recording | `.current` points to the session and the PID is alive | `clara stop` |
+| Orphaned | `.current` points to the session but the PID is dead (crash or reboot) | The next `clara start` or `clara stop` restores the output, marks it `done` and starts the transcriber |
+| Pending | `done` exists | The transcriber picks it up |
+| Failed | `done` + `failed` exist, `attempts` < 3 | Kept. Retried on the next background run or by `clara process` |
+| Given up | `done` + `failed` exist, `attempts` ≥ 3 | Kept. Skipped by background runs, retried only by `clara process` |
+| Finished | the folder is gone (or `done` was renamed to `transcribed` when `KEEP_AUDIO=1`) | Transcript is in `~/Calls/` |
+
+An imported session (`clara import`) is created directly in the Pending state: the copy, `title`, `summary` and `started` are written first and `done` last, so a crash mid-copy leaves a folder processing ignores. Its line in `imported.tsv` is appended after `done`, so a crash in between imports the file again rather than losing it.
+
+Folder naming: `YYYY-MM-DD_HHMM_<slug>`. The slug is the lowercase title with non-alphanumeric runs collapsed to `-`, falling back to `call`. If the folder already exists (same title started twice in one minute), a `-2`, `-3`… suffix is added. The transcript uses the same base name.
+
+### 4.4 Commands
+
+| Command | Behaviour |
+|---|---|
+| `clara start [title]` | Recovers an orphaned session, creates the session folder, switches output, starts the recorder, verifies it's still alive after 1.5 s (otherwise prints the recorder log, rolls back and exits non-zero), notifies, and starts the silence check (4.5). `--private`, `--cloud` and `--no-summary` (anywhere in the arguments) set the summary mode for this call (5.9) |
+| `clara stop` | Stops the recorder, restores output, writes `ended` and `done`, clears `.current`, starts the background transcriber |
+| `clara status` | Shows the current recording, its elapsed time and whether any call audio has been captured, plus the number of pending and failed sessions |
+| `clara process` | Runs the transcriber in the foreground, including sessions that background runs gave up on |
+| `clara import PATH…` | Imports audio files and folders as sessions (`transcribe.py --import`), prints one line per file and `Imported N, skipped M`, notifies that line, and exits 1 if any file failed. It starts the background transcriber only when no call is recording; otherwise the run started by `clara stop` picks the imports up. Takes `--private`, `--cloud` and `--no-summary` like `clara start` |
+| `clara name CALL WHO NAME` | Renames a speaker in a transcript and saves their voice (5.4) |
+| `clara voices` | Lists the known voices and how many samples each has |
+| `clara summarize CALL [--private\|--cloud] [--overwrite] [--allow-cloud] [--background]` | Writes `<call>.summary.md` (5.9). Without a mode flag it uses `SUMMARY`, or `cloud` when that is `off`. The checks run in this order: a summary file or a path outside `CALLS_DIR` exits 1; an existing summary without `--overwrite` exits 4 (also in a terminal); a cloud summary of a call recorded `local`, `off` or unknown exits 3 unless `--allow-cloud` is given or you answer `y` to the `[y/N]` question in a terminal. `--background` returns after the checks and writes the summary in a detached process |
+| `clara devices` | Lists avfoundation audio devices, to find exact names for the config |
+| `clara doctor` | Checks ffmpeg, the capture and mic devices, the Multi-Output Device, the installed transcriber and the downloaded model. Exits non-zero if anything is missing |
+
+### 4.4.1 Menu bar (`clara-menu.sh`)
+
+A SwiftBar plugin, linked into SwiftBar's plugin folder as `clara.5s.sh` by `install.sh` (SwiftBar runs it every 5 s). It shows `◯` / `● <elapsed>` / `⚠` from the first line of `clara status` and lists the rest of that output under the menu. Menu items call the script itself with `ask`, `stop`, `import`, `summarize` or `open`.
+
+- **Start** is a submenu with one item per summary mode (`--cloud`, `--private`, `--no-summary`), the config's `SUMMARY` marked as default. Each item passes its flag as `param2`, then shows an AppleScript dialog for the title (Cancel / Start). The flag is always passed explicitly, so the item does what its label says even if the config changes later.
+- **The recorder must not be SwiftBar's child.** macOS attributes microphone access to the *responsible* app, and SwiftBar has no microphone usage description, so it can never be granted: a recorder started from it gets exact zeros on both tracks (BlackHole is an audio input too). So the plugin writes a one-off LaunchAgent plist (`com.clara.menu.start`, `RunAtLoad`, `AbandonProcessGroup` so the recorder outlives `clara start`), bootstraps it, waits for its exit code and boots it out. A non-zero exit shows `clara start`'s output in an alert.
+- **Stop** runs `clara stop` directly: neither stopping nor transcribing needs the mic.
+- **Import recordings…** is shown in every state. It opens `choose file of type {"public.audio"} with multiple selections allowed` and runs `clara import` directly (no launchd: importing needs no mic). Cancel does nothing; a failure shows the output in an alert.
+- **Summarize a call** is shown in every state, a submenu with **Cloud summary (Claude)…** and **Private summary (on this Mac)…**. Each opens `choose file of type {"net.daringfireball.markdown", "public.plain-text"}` in `CALLS_DIR` and runs `clara summarize <file> --cloud|--private --background` directly (no launchd: no mic, and a private summary just waits on the summary lock). The plugin holds no rules of its own: it maps the exit status to a dialog and re-runs with the flag the dialog adds, keeping earlier ones. Exit 4 → "<call> already has a summary. Replace it?" (Cancel default; Replace adds `--overwrite`). Exit 3 → the CLI's first output line, which says why, plus "Send it to Claude anyway?" (Cancel default; Send anyway adds `--allow-cloud`). The overwrite check comes first, so a private call with a summary picked for a cloud summary gets both dialogs in turn. Any other non-zero status shows the output in an alert, e.g. when a `.summary.md` is picked (the picker can't tell those apart).
+- SwiftBar gives plugins a bare `PATH`, so the script sets one with Homebrew's and `~/.local/bin`.
+
+### 4.5 Silence check
+
+Wrong output routing records a silent "Others" track, and the audio can't be recovered afterwards. Two guards make this visible during the call:
+
+- If switching the output to `CALL_OUTPUT` fails, `clara start` sends a notification as well as the stderr warning, so it's seen when started from a hotkey.
+- `SILENCE_CHECK_SECONDS` (default 30) after the start, a background check reads `others.wav` and `me.wav`. If either holds only zero samples, it notifies once for that track. BlackHole delivers exact digital silence when nothing is routed to it, so the check is a byte test with no decoding.
+- The mic check matters as much: a mic macOS gives no access to (the app that ran `clara` lacks microphone permission), or an input device that sends nothing, records exact zeros too. A working mic is never exactly zero, even when you are quiet, because it picks up room noise. This happened on two real calls before the check existed, and the whole "Me" side was lost.
+
+The call-track check can't tell wrong routing from a call where nobody has made a sound yet, so that notification is phrased as a question.
+
+---
+
+## 5. Transcription (`transcribe.py`)
+
+### 5.1 Entry points
+
+- `--pending`: process every session folder with a `done` marker and fewer than `MAX_ATTEMPTS` (3) tries. `--retry-failed` lifts that limit, and `clara process` passes it. The run loops until no new pending sessions appear, so a recording stopped *during* a run is still picked up.
+- `<session paths…>`: process specific folders once.
+- `--warmup`: download and load the Whisper model and VAD (used by the installer).
+- `--name CALL WHO NAME` and `--voices`: behind `clara name` and `clara voices` (5.4).
+- `--import [--summary MODE] PATH…`: behind `clara import`. A folder gives its non-hidden files with an audio extension, not recursively. Each file is probed with `ffprobe` (no audio stream: reported as not audio), hashed (SHA-256, checked against `imported.tsv`) and copied as `mixed.<ext>` into a new session (4.3). The start time is the `YYMMDD_HHMMSS` or `YYYYMMDD_HHMMSS` stamp in the file name (local time), otherwise the embedded `creation_time` minus the duration, otherwise the modified time minus the duration: both mark the *end* of a phone recording. The stamp wins because one phone file's metadata was found to disagree with its name. The session name follows `clara start`'s slug and `-2` rules.
+
+**Concurrency:** a non-blocking `flock` on `~/Calls/.raw/.lock`. If another run holds it, the new run exits immediately, because the active run will pick up the new session thanks to the loop.
+
+**Recording gate:** before each session the run checks whether a call is being recorded (`.current` names a session whose `record.pid` is alive, the same rule as `is_running` in `clara`) and, if so, returns without starting it. A session already being transcribed finishes. The run `clara stop` starts loops over everything pending, so it transcribes the call and whatever was left. This keeps a batch of long imports from competing with a live call for the GPU. The check isn't locked against a call starting right after it, so at most one session overlaps a call.
+
+### 5.2 Per-track pipeline
+
+`process_session` takes the session's tracks: `me.wav` ("Me") and `others.wav` ("Others"), or for an imported session its `mixed.<ext>` alone, labelled "Speaker 1". It decodes them first (ffmpeg to raw s16le at 16 kHz, then float32 in [-1, 1]), because the mic track is checked against the call track. A track whose peak amplitude is ≤ 1e-3 gets a warning in the transcript, with a hint about output routing ("Others") or mic permission ("Me"). An imported recording gets no missing-track warnings, only "The recording was silent." when it is. Then, for each track:
+
+1. **VAD chunking** (Silero):
+   - `min_silence_duration_ms=300`, `speech_pad_ms=200`, `max_speech_duration_s=28`. Silero splits long monologues at the best pause it can find inside that limit.
+   - Adjacent segments with a gap of 0.6 s or less are merged, as long as the merged chunk stays at 28 s or less. This keeps every chunk inside one Whisper 30 s window.
+2. **Bleed check ("Me" only):** a chunk whose RMS is below `BLEED_RATIO` (0.15) of the call track's RMS over the same span is skipped. That is leaked call audio or noise, not you speaking. On real calls your own speech measured at 0.27 or more, and the bleed lines (invented "Thank you." on a near-silent mic) at 0.006–0.09.
+3. **Diarization ("Others" and an imported recording, see 5.3).**
+4. **Language: score every chunk, then choose per speaker (see 5.5).**
+5. **Transcribe** each chunk in its chosen language, then apply the hallucination filter (5.6).
+6. Segment timestamps are offset by the chunk start, giving one `Line(start, end, speaker, lang, text)` per Whisper segment.
+
+### 5.3 Diarization of the call track
+
+`diarize()` runs pyannote's `speaker-diarization-community-1` pipeline on the whole call track (or the whole imported recording, which is treated the same way) (MPS when available) and takes its *exclusive* output: one speaker at a time, which is what a transcript needs. Then:
+
+- `split_by_speaker()` cuts each VAD chunk where the speaker changes. Audio inside a chunk that no turn covers stays with the preceding speaker; a chunk outside every turn goes to the nearest turn. Pieces shorter than `MIN_PIECE_SECONDS` (0.5 s) are joined to their longer neighbour, so a diarization flicker doesn't produce a one-word line.
+- `name_speakers()` renames pyannote's labels to "Speaker 1", "Speaker 2"… in order of first appearance. With one speaker the track's label stays: "Others", so 1:1 calls read as before, or "Speaker 1" for an imported recording.
+- `recognize()` then replaces labels with names from known voices (5.4).
+
+Diarization is optional (`DIARIZE=0` turns it off). If it fails (the model isn't downloaded, for example), the error is logged, the transcript gets a warning, and the track is transcribed with its single label ("Others", or "Speaker 1" for an imported recording). A call is never lost because of it.
+
+The model is gated on Hugging Face: it needs an accepted licence and a login once to download (`transcribe.py --warmup`). After that it loads from the cache with `HF_HUB_OFFLINE=1`, like Whisper.
+
+### 5.4 Recognising known voices
+
+pyannote returns one voice embedding per speaker (the centroid of that speaker's segment embeddings). They feed a small voice library:
+
+- **Per call:** after the transcript is written, each separated speaker's embedding is saved in `~/Calls/.speakers/<call>.json`, keyed by the label in the transcript. It is kept with the transcript, not the audio, so it survives `KEEP_AUDIO=0`.
+- **Library:** `clara name CALL WHO NAME` renames `WHO` in that transcript, moves the key in the call's file, and appends the embedding to `~/.config/clara/voices.json` as `{name: [{"call", "voice"}, …]}`. Naming the same speaker of the same call twice doesn't add a duplicate.
+- **Matching:** for every speaker and known person, the score is the best cosine similarity to any of that person's samples. Pairs are taken best first; a pair at or above `MIN_VOICE_SIMILARITY` gives the speaker that name, and each name goes to one speaker per call at most. Others keep "Speaker N" (or "Others"), and the transcript header shows the `clara name` command.
+
+`MIN_VOICE_SIMILARITY` is 0.7. Measured on four calls (21 speakers): the same person across two calls scored 0.87–0.96 (five people), and different people at most 0.58. A speaker with little speech (about 30 s of "yes", "ok") gets a weak embedding that matches nobody well, so they stay unnamed rather than get a wrong name.
+
+### 5.5 Language decision (the core of the bilingual support)
+
+Whisper on its own detects the language once, from the first 30 s, and keeps it for the rest of the file. It may also *translate* speech into the detected language. Chunking at pauses and deciding per chunk avoids that, but per-chunk decisions have their own failure, measured on real calls: **Whisper calls most short clips English**. In two all-Portuguese calls, 65 of 84 chunks under 2 s came back as English, often at 0.95–0.99, while every chunk of 5 s or more was right. Decoding a Portuguese "sim, sim" as English gives "Same, same, same" or an invented sentence ("Who is the host?"), not just a wrong tag.
+
+So the decision is made per speaker over the whole call:
+
+```
+for every chunk: probs = whisper language probabilities, limited to LANGS, renormalised
+vote(chunk, lang) = 0                                            if duration < MIN_VOTE_SECONDS (2 s)
+                  = min(1, duration / FULL_VOTE_SECONDS)² · log probs[lang]       # FULL_VOTE_SECONDS = 6
+main language     = the language with the highest total vote on the whole track (ties: first of LANGS)
+for each speaker on the track:
+  choose_languages = Viterbi: maximise Σ vote − SWITCH_COST · (number of switches)  # SWITCH_COST = 1.5
+                     the sequence is taken to start and end in the track's main language
+```
+
+- Clips under 2 s don't vote: they follow the language around them. The weight then grows with the *square* of the length, because Whisper's English bias on short clips is systematic, so thirty short "English" replies are not thirty pieces of evidence.
+- A clear sentence of 5 s or more scores > 0.99 for its language and outweighs the two switches into and out of it. So do a few 3 s sentences in a row.
+- Anchoring both ends in the track's main language means a stray stretch at the start or end costs two switches, like one in the middle. It also settles speakers who only say short things: diarization found such a "speaker" on a real call, and decided on its own evidence alone it came out English.
+- Measured on the real calls: English chunks went from 86 to 0 (all-Portuguese call, both tracks), 85 to 0 (110-min interview) and 28 to 0 (another call), while the English test recording stays English.
+- Each speaker gets their own sequence: you can speak Portuguese while a client speaks English, and with diarization each remote person is decided separately (on the same anchor).
+- Restricting to `LANGS` matters because European Portuguese is often misdetected as Spanish or Galician.
+- Detection reads Whisper's language-token probabilities through `mlx_whisper`'s `ModelHolder` and `model.detect_language`, the same calls `mlx_whisper.transcribe()` makes internally. That is why `mlx-whisper` is pinned.
+- `condition_on_previous_text=False`: each chunk is independent, so a hallucination can't spread to the next chunk.
+- `initial_prompt=PROMPT` (optional): vocabulary hint. Keep it short, because a long prompt can pull the decoded text towards itself.
+- Whisper's own thresholds (no-speech 0.6, logprob -1.0, temperature fallback) stay at their mlx-whisper defaults.
+
+Known limits: a single sentence shorter than about 5 s in the other language, surrounded by the main one, is transcribed in the main language. A switch **inside** one chunk (mid-sentence code-switching) is transcribed in one language.
+
+### 5.6 Hallucination filter
+
+Whisper was trained on subtitles and invents text on noise or near-silence. VAD removes most of the silence, and `is_hallucination()` drops what still gets through, per segment:
+
+| Rule | Condition | Why |
+|---|---|---|
+| Subtitle credits | the text contains a `CREDIT_PHRASES` entry ("Legendas pela comunidade Amara.org", "Thanks for watching"…) | Never said in a call, so dropped unconditionally |
+| Filler over silence | the whole segment is a `FILLER_PHRASES` entry ("Thank you.", "Obrigado."…) **and** `no_speech_prob` > 0.5 | People do say these, so they are only dropped when Whisper itself doubts there was speech |
+| Repetition loop | `compression_ratio` > 2.4 | Whisper's own threshold for looping text that survived its temperature fallback |
+| Low confidence | `avg_logprob` < -1.5 | Real speech on the measured calls never scored below -0.78; invented text ("Americans need it?", "ちぇ") scored -1.7 to -4.3 |
+| Not words | every word is a `NON_WORDS` sound ("Mm-hmm", "Hmm", "Uh-huh"…) | Carries nothing and only breaks up the transcript |
+
+Every dropped segment is written to `process.log` with its timestamp and text, so an over-eager rule is easy to spot.
+
+### 5.7 Merge & output
+
+1. Each speaker's lines are joined into **turns**: a line joins that speaker's previous line when the language matches and the gap is 1.5 s or less, regardless of what other speakers said in between. A turn that has run for `MAX_TURN_SECONDS` (60 s) is closed, and the next line starts a new one with its own timestamp, so a long monologue reads as several timestamped lines.
+2. Turns are ordered by start time. A short interjection from someone else ("Ok.") is placed after the turn it interrupted instead of cutting it in two.
+3. The Markdown is written atomically (`.md.tmp`, then `rename`). If a transcript with the same name already exists, a `-2`, `-3`… suffix is added.
+
+Format:
+
+```markdown
+---
+summary: local
+---
+# <title>
+
+2026-10-12 15:40 · 47 min · languages: en, pt
+
+> ⚠️ <warnings, if any>
+
+**[03:12] Me** (pt): …  
+**[03:18] Speaker 1** (en): …  
+```
+
+Each line ends with two trailing spaces, so lines render as hard line breaks in Markdown.
+
+The front matter records the session's summary mode (`cloud`, `local` or `off`), so the consent check in 5.9 still works once `.raw/<session>/` is deleted. It is plain `key: value` lines between `---` fences, written and read by hand (`split_front_matter()`), with no YAML dependency. It is prepended after the naming hint is inserted, so the hint's index into the header stays right. `clara name` replaces speaker tags only, so it never touches it. Transcripts written before this have none.
+
+4. Cleanup: `shutil.rmtree(session)`, or rename `done` → `transcribed` when `KEEP_AUDIO=1`.
+5. Notification: "Transcript ready: …" or "Transcription failed: …".
+
+### 5.8 Failure handling
+
+- Any exception in a session writes `failed` (with the exception repr), keeps the audio, logs the error and notifies. The run continues with the next session and exits 1 if anything failed.
+- The `done` marker is kept, so the failed session is retried on the next run (`clara process` or the next `clara stop`).
+- Each try is counted in `attempts` **before** the work starts, so a hard crash (out of memory, killed process) uses up a try too. After `MAX_ATTEMPTS` (3) tries, background runs skip the session and only `clara process` retries it. This stops one broken recording from being re-run after every call.
+
+### 5.9 Summary
+
+After the transcript is written and the session cleaned up, `summarize()` writes `<call>.summary.md` next to it. The mode comes from the session's `summary` file, which `clara start` writes from `SUMMARY` or the flags, so a session retried later keeps the choice made at the start. A call with no speech gets no summary.
+
+- **One prompt** (`SUMMARY_PROMPT`) asks for three Markdown sections: a summary (5–8 bullets), next steps per person with timestamps (plus "Unassigned"), and references to look up. Only agreed actions count, URLs are never invented, and unclear things are flagged instead of guessed.
+- **cloud:** `claude -p --model SUMMARY_MODEL` with `--tools ""`, `--setting-sources ""`, `--strict-mcp-config` and `--no-session-persistence`, run from `CALLS_DIR` with `CLAUDE_CONFIG_DIR` set to `SUMMARY_CLAUDE_CONFIG_DIR` when given, which picks the account. It is a pure text completion: your Claude Code hooks, plugins, MCP servers and project files are not loaded, and no session is saved. The transcript text goes to Anthropic.
+- **local:** `mlx_lm` with `LOCAL_SUMMARY_MODEL`, loaded only when needed. The summary file then starts with a warning to check it against the transcript.
+- **Separate file:** the transcript is never edited by this step. The header names the model that wrote it, and the file is written atomically. `clara name` reminds you to re-run it with `--overwrite`, because a summary written before naming says "Speaker N".
+- **Front matter is not sent.** `summarize()` sends `SUMMARY_PROMPT` plus the transcript without its front matter (5.7), and takes the title from the `# <title>` line.
+- **On demand (`clara summarize`)** checks before anything runs. It accepts only transcripts in `CALLS_DIR` (not `*.summary.md`, which used to be summarised into `*.summary.summary.md`). An existing summary is kept unless `--overwrite` is given (exit 4): a summary may already have been read or shared, and a re-run, especially a local one, isn't necessarily better. Then, for a cloud summary, the **recorded mode** is looked up: the front matter, else `.raw/<stem>/summary`, else unknown. The stem is matched exactly, because a `-2` suffix may be part of a real title. Unless it is `cloud`, the transcript is sent only with `--allow-cloud` or a `y` in a terminal; otherwise it prints why ("recorded as private", "with no summary", or "Clara doesn't know how this call was recorded") and exits 3. A local summary is never checked. The exit codes (1 error, 3 consent, 4 overwrite) let the menu map each to its own dialog.
+- **`--background`** does all of that synchronously, then re-launches `transcribe.py --summarize <stem> <mode> --allow-cloud --detached [--overwrite]` with `start_new_session`, output appended to `process.log`, and returns 0. The child notifies "Summary written: <title>" or "Summary failed: <title> (see process.log)". Checking before forking means a refusal reaches the menu at once.
+- **One at a time.** `summarize()` holds a blocking `flock` on `.raw/.summary.lock` around the model call, for on-demand and automatic summaries alike, so two local models are never loaded together. A run that has to wait logs "Waiting for another summary to finish". flock isn't FIFO, but only overlap matters. After taking the lock, a run without `--overwrite` checks again for a summary: two queued runs of the same call both pass the up-front check, so the second would otherwise replace the first. It then writes nothing and notifies "Summary already exists: <title>".
+- **Failure** is logged and notified (`clara summarize` retries). It never fails the session.
+
+Model choice, compared on two real calls (a 46-min bilingual stand-up and a 1:1): Opus got the owners of actions right and flagged what was unclear. Sonnet was close, but gave one action to the wrong person. Haiku dropped actions. The local Qwen3-30B-A3B missed the main topic and an action for "Me", and invented actions. It runs in 10–30 s.
+
+---
+
+## 6. Configuration
+
+`~/.config/clara/config` is sourced by bash. Values reach Python through exported environment variables.
+
+| Key | Default | Used by | Notes |
+|---|---|---|---|
+| `CALLS_DIR` | `~/Calls` | both | Transcripts go here, and sessions go in `.raw/` inside it |
+| `MIC_DEVICE` | `default` | clara | audio input device name (see `clara devices`) |
+| `CAPTURE_DEVICE` | `BlackHole 2ch` | clara | |
+| `CALL_OUTPUT` | `Calls Output` | clara | Multi-Output Device name |
+| `SWITCH_OUTPUT` | `1` | clara | Auto-switch the system output while recording |
+| `MODEL` | `mlx-community/whisper-large-v3-mlx` | py | e.g. `…whisper-large-v3-turbo` for more speed |
+| `LANGS` | `en,pt` | py | Allowed languages. Detection only chooses among these |
+| `PROMPT` | empty | py | Whisper `initial_prompt` |
+| `KEEP_AUDIO` | `0` | py | `1` keeps the WAVs |
+| `SILENCE_CHECK_SECONDS` | `30` | clara | Delay before warning that a track is still silent. `0` disables it |
+| `DIARIZE` | `1` | py | Diarize the call track. `0` labels every remote speaker "Others" |
+| `DIARIZATION_MODEL` | `pyannote/speaker-diarization-community-1` | py | Environment only, not in the config template |
+| `VOICES_FILE` | `~/.config/clara/voices.json` | both | Known voices. Set by `clara`, not in the config template |
+| `SUMMARY` | `cloud` | both | `cloud`, `local` or `off`; overridden per call by `clara start` flags (5.9) |
+| `SUMMARY_MODEL` | `claude-opus-5-5` | py | Claude model for cloud summaries |
+| `SUMMARY_CLAUDE_CONFIG_DIR` | empty | both | Claude account for cloud summaries: passed to `claude` as `CLAUDE_CONFIG_DIR`. Empty uses `claude`'s default login. `clara doctor` checks it with `claude auth status` |
+| `LOCAL_SUMMARY_MODEL` | `mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit` | py | MLX model for private summaries. Not in the config template |
+
+Tuning constants in `transcribe.py`: `MIN_VOTE_SECONDS=2`, `FULL_VOTE_SECONDS=6`, `SWITCH_COST=1.5`, `MAX_CHUNK_SECONDS=28`, `MERGE_GAP_SECONDS=1.5`, `MAX_TURN_SECONDS=60`, `MIN_PIECE_SECONDS=0.5`, `MIN_VOICE_SIMILARITY=0.7`, `BLEED_RATIO=0.15`, `MIN_AVG_LOGPROB=-1.5`, `MAX_ATTEMPTS=3`, the hallucination lists, plus the VAD parameters in `speech_chunks()`. The language and filter values were tuned on real recordings kept with `KEEP_AUDIO=1`.
+
+---
+
+## 7. Known limitations
+
+- **Headphones are assumed.** Quiet bleed is skipped (5.2), but loud bleed from speakers is not deduplicated.
+- **Names need one manual step per person.** Unknown voices are "Speaker N" until named with `clara name`. Recognition was checked on a few calls only (5.4), and a speaker the diarization splits in two gets the name on the closer half only.
+- **People sharing your mic** (an in-person meeting) all land on "Me": only the call track is diarized. Recording the meeting on a phone and importing it (`clara import`) diarizes everyone, with no "Me".
+- **Short or mid-chunk code-switching** is not handled (see 5.5).
+- **Volume keys don't work** while a Multi-Output Device is the active output.
+- **Bluetooth headphones** in a Multi-Output Device can drift or add latency. Keep BlackHole as the clock and put drift correction on the headphones.
+- Call apps whose speaker setting is pinned to a specific device (not "system default") bypass BlackHole.
+- **Track alignment** relies on both streams starting together in the same recorder process. There's no explicit sync correction for very long calls.
+- **Tuned on a handful of calls.** The language and filter thresholds come from a few real Portuguese-heavy calls; keep `KEEP_AUDIO=1` for a while on new kinds of calls (mostly English, many speakers) to check them.
+
+---
+
+## 8. Extension points / roadmap ideas
+
+Ordered roughly by value for effort:
+
+1. **Audio fixtures:** the pure logic is unit-tested in `tests/`. Still missing: short EN, PT and mixed WAV clips with expected language tags, a test for the slug logic in `clara`, and running `transcribe.py <fixture-session>` in CI on macOS runners.
+2. **More speaker names:** recurring voices are recognised (5.4). Still to do: the calendar invite's attendees in the header (candidates for unnamed speakers), and names from a Meet/Teams transcript by timestamp when one exists (Gemini's notes often have only a summary).
+3. **Auto start/stop:** detect active calls (mic in use plus a known app frontmost, or app-specific signals) and run `clara start` and `clara stop` automatically. The menu bar plugin (4.4.1) already shows the recording state and starts/stops by hand.
+4. **Finer code-switching:** use word-level timestamps (`word_timestamps=True`) and re-detect language on sub-segments where confidence drops, or split chunks at shorter pauses when the two languages compete closely.
+5. **Loud bleed:** when speakers are used, drop "Me" segments whose text closely matches a time-overlapping "Others" segment (quiet bleed is already skipped). Diarizing the mic track too would cover in-person meetings.
+6. **Structured output:** write a JSON sidecar (segments, language, confidence) next to the `.md`, for search or indexing tools.
+7. **Search:** a `clara search <term>` command over `~/Calls/*.md` (ripgrep), or a small local index.
+8. **Calendar titles:** fill in the title automatically from the current calendar event (EventKit via a small Swift helper).
+9. **Packaging:** a Homebrew tap, or a single-binary Swift wrapper for recording (ScreenCaptureKit can capture app audio **without BlackHole** on macOS 13+, which would remove the Multi-Output setup entirely). This is the biggest UX improvement available.
+
+---
+
+## 9. Suggested repo layout as it grows
+
+```
+clara/
+├── bin/clara
+├── src/clara/
+│   ├── __main__.py      # CLI entry (replaces transcribe.py main)
+│   ├── audio.py         # load_audio, silence check
+│   ├── vad.py           # speech_chunks
+│   ├── asr.py           # transcribe_chunk, score, language policy
+│   ├── merge.py         # Line, merge
+│   └── render.py        # markdown (+ json) writers
+├── tests/
+│   ├── fixtures/{en,pt,mixed}/
+│   └── test_*.py
+├── install.sh
+├── pyproject.toml
+├── README.md
+└── ARCHITECTURE.md
+```
