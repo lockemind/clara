@@ -14,7 +14,11 @@ from unittest import mock
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+# transcribe reads config.toml at import: point it at an empty folder, never the real ~/.config/clara.
+_xdg = tempfile.TemporaryDirectory()
+os.environ["XDG_CONFIG_HOME"] = _xdg.name
 
 import transcribe as tr
 from transcribe import Line
@@ -22,6 +26,29 @@ from transcribe import Line
 
 def seg(text, no_speech_prob=0.0, compression_ratio=1.0):
     return {"text": text, "no_speech_prob": no_speech_prob, "compression_ratio": compression_ratio}
+
+
+class TranscriberConfigTest(unittest.TestCase):
+    """The transcriber reads config.toml itself; clara passes it nothing."""
+
+    def run_py(self, toml, code, **env):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "clara").mkdir()
+            (Path(tmp) / "clara" / "config.toml").write_text(toml)
+            return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=ROOT,
+                                  env={**os.environ, "XDG_CONFIG_HOME": tmp, **env}), tmp
+
+    def test_settings_come_from_the_file_not_the_environment(self):
+        r, tmp = self.run_py('CALLS_DIR = "/tmp/a"\nKEEP_AUDIO = true\nDIARIZATION_MODEL = "org/m"\n',
+                             "import transcribe as t; print(t.CALLS_DIR, t.KEEP_AUDIO, t.DIARIZATION_MODEL, t.VOICES_FILE)",
+                             CALLS_DIR="/tmp/b", KEEP_AUDIO="0", DIARIZATION_MODEL="org/env")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.split(), ["/tmp/a", "True", "org/m", f"{tmp}/clara/voices.json"])
+
+    def test_invalid_config_exits_1_with_the_message(self):
+        r, tmp = self.run_py('KEEP_AUDIO = 1\n', "import transcribe")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stderr, f"clara: {tmp}/clara/config.toml: KEEP_AUDIO must be true or false, not 1\n")
 
 
 class TimestampTest(unittest.TestCase):

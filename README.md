@@ -16,7 +16,7 @@ New here? [HOW-IT-WORKS.md](HOW-IT-WORKS.md) explains the whole system in plain 
 cd clara && chmod +x install.sh clara && ./install.sh
 ```
 
-The installer sets up ffmpeg, BlackHole (a virtual audio driver), SwitchAudioSource, and a Python environment with `sounddevice`, `mlx-whisper`, `silero-vad` and `pyannote.audio`. It also downloads the models once (see [Telling speakers apart](#telling-speakers-apart) for the one that needs a Hugging Face login). Apart from that one download, nothing uses the network. Installing BlackHole asks for your password, and you may need to log out and back in before it shows up.
+The installer sets up ffmpeg, BlackHole (a virtual audio driver), SwitchAudioSource, and a Python environment with `sounddevice`, `mlx-whisper`, `silero-vad` and `pyannote.audio`. It also downloads the models once (see [Telling speakers apart](#telling-speakers-apart) for the one that needs a Hugging Face login). Apart from that one download, nothing uses the network. Installing BlackHole asks for your password, and you may need to log out and back in before it shows up. It writes a starter `~/.config/clara/config.toml` with every setting at its default (see [Config](#config)).
 
 ## 2. One-time audio setup
 
@@ -70,7 +70,7 @@ clara import ~/Documents/"Voice Recorder"          # every audio file in the fol
 clara import --private "Voice 261110_100416.m4a"   # --private, --cloud, --no-summary as on clara start
 ```
 
-- **The originals are copied, never moved or changed.** The copy is deleted after transcription unless `KEEP_AUDIO=1`.
+- **The originals are copied, never moved or changed.** The copy is deleted after transcription unless `KEEP_AUDIO = true`.
 - A file already imported is skipped (recognised by its content, so renaming or moving it doesn't matter). Importing a folder again only picks up the new recordings.
 - The start time comes from a `YYMMDD_HHMMSS` stamp in the file name (as phone recorders write it), otherwise from the file's metadata. The title is the file name.
 - Everyone is on one track, so there is no "Me": speakers are **Speaker 1**, **Speaker 2**…, or names Clara knows.
@@ -86,7 +86,7 @@ Everyone on the call track is labelled **Speaker 1**, **Speaker 2**… in order 
 2. Log in on the Mac: `~/.local/share/clara/venv/bin/hf auth login` (a browser sign-in, or a **Read** token from huggingface.co/settings/tokens).
 3. Download the model: `~/.local/share/clara/venv/bin/python ~/.local/share/clara/transcribe.py --warmup`.
 
-After that it runs offline, like the rest. Without the model, transcripts are still written, with every remote speaker as "Others" and a warning at the top. `DIARIZE=0` turns it off.
+After that it runs offline, like the rest. Without the model, transcripts are still written, with every remote speaker as "Others" and a warning at the top. `DIARIZE = false` in the config turns it off.
 
 Your own track is always **Me**.
 
@@ -106,12 +106,12 @@ Each name you give adds a sample, so naming the same person in a couple of calls
 
 After each transcript, Clara writes `~/Calls/<call>.summary.md` next to it. It has three sections: a short summary, next steps per person ("Me" is you) with timestamps, and references worth looking up (books, films, sites, products, talks). The transcript itself is never changed.
 
-**Cloud summaries send the transcript text off the Mac.** The default, `SUMMARY="cloud"`, sends it to Anthropic: Claude (`SUMMARY_MODEL`, default `claude-opus-5-5`) writes the summary through the `claude` CLI, with no tools and without your Claude Code settings. Audio never leaves the Mac.
+**Cloud summaries send the transcript text off the Mac.** The default, `SUMMARY = "cloud"`, sends it to Anthropic: Claude (`SUMMARY_MODEL`, default `claude-opus-5-5`) writes the summary through the `claude` CLI, with no tools and without your Claude Code settings. Audio never leaves the Mac.
 
-Which Claude account pays for it is set by `SUMMARY_CLAUDE_CONFIG_DIR`, a Claude Code config folder. With separate work and personal logins (`CLAUDE_CONFIG_DIR="$HOME/.claude-work" claude`, often behind an alias), set the same folder here, because Clara doesn't see shell aliases:
+Which Claude account pays for it is set by `SUMMARY_CLAUDE_CONFIG_DIR`, a Claude Code config folder. With separate work and personal logins (`CLAUDE_CONFIG_DIR="$HOME/.claude-work" claude`, often behind an alias), set the same folder in the config, because Clara doesn't see shell aliases:
 
-```bash
-SUMMARY_CLAUDE_CONFIG_DIR="$HOME/.claude-work"
+```toml
+SUMMARY_CLAUDE_CONFIG_DIR = "~/.claude-work"
 ```
 
 Left empty, Clara uses `claude`'s default login. `clara doctor` shows which account summaries will use, or fails if it isn't logged in.
@@ -133,7 +133,7 @@ clara summarize 2026-10-23_1431_stand-up --cloud --allow-cloud    # Claude, for 
 clara summarize 2026-10-23_1431_stand-up --private --overwrite    # replace the existing summary
 ```
 
-Without a flag it uses `SUMMARY`, or cloud when `SUMMARY=off`. Two checks protect you from slips:
+Without a flag it uses `SUMMARY`, or cloud when `SUMMARY` is `off`. Two checks protect you from slips:
 
 - **An existing summary is kept** unless you add `--overwrite` (the command exits 4 otherwise).
 - **A call recorded as private or with no summary isn't sent to Claude by accident.** Each new transcript starts with front matter recording how it was recorded (`summary: local`). A cloud summary of a call recorded `local` or `off`, or one Clara can't tell (older transcripts whose `.raw/` folder is gone), asks `Send it to Claude anyway? [y/N]` in a terminal, and refuses without one (exit 3). `--allow-cloud` says yes up front. Private summaries are never checked.
@@ -152,14 +152,26 @@ It is fast, but in tests it missed actions and invented some, so private summari
 
 ## Config
 
-`~/.config/clara/config` has these settings:
+Settings live in `~/.config/clara/config.toml` (or `$XDG_CONFIG_HOME/clara/config.toml`), in [TOML](https://toml.io). The installer writes one that lists every key at its default; delete a line to go back to the default. For example:
+
+```toml
+CALLS_DIR = "~/Calls"
+MIC_DEVICE = "Jabra Evolve2 65"
+PROMPT = "Acme, Kubernetes, onboarding portal"
+KEEP_AUDIO = true
+SUMMARY = "local"
+```
 
 - **`PROMPT`**: names and jargon that Whisper tends to misspell. Keep it short. It doesn't affect which language is chosen, but a long prompt can pull the wording towards itself.
 - **`MIC_DEVICE`**: set this if you use a specific headset mic rather than the system default.
-- **`KEEP_AUDIO=1`**: keeps the WAV files instead of deleting them.
+- **`KEEP_AUDIO = true`**: keeps the WAV files instead of deleting them.
 - **`SILENCE_CHECK_SECONDS`**: how long to wait before warning that a track is still silent: no call audio, or a mic that delivers nothing (default `30`, `0` turns it off).
-- **`DIARIZE=0`**: don't tell the remote speakers apart (everyone is "Others").
+- **`DIARIZE = false`**: don't tell the remote speakers apart (everyone is "Others"). `DIARIZATION_MODEL` picks the speaker model.
 - **`SUMMARY`**: `cloud` (default), `local` or `off`; see [Summaries](#summaries). `SUMMARY_MODEL` and `LOCAL_SUMMARY_MODEL` pick the models, and `SUMMARY_CLAUDE_CONFIG_DIR` the Claude account.
+
+The rules: strings go in quotes; `SWITCH_OUTPUT`, `KEEP_AUDIO` and `DIARIZE` are `true` or `false` (not `1`/`0`); a path may start with `~` for your home folder, but `$HOME` and other variables are not expanded. A key Clara doesn't know, a wrong type or a file that isn't valid TOML stops every `clara` command with a message naming the file and the problem, so a typo is never silently ignored. Environment variables don't override the file.
+
+**Upgrading from the bash config.** Clara used to read `~/.config/clara/config` as bash. That file is no longer read: until `config.toml` exists, `clara` stops and says so. Nothing is converted for you, and the old file is left alone. Write each setting you changed into `config.toml`: quote the strings, turn `1`/`0` into `true`/`false`, and `$HOME/…` into `~/…`.
 
 ## How it works
 
@@ -168,7 +180,7 @@ It is fast, but in tests it missed actions and invented some, so private summari
 3. **Detect and transcribe:** Whisper scores the language of every chunk. The language is then chosen per speaker over the whole call: a chunk's vote grows with its length and switching language has a cost, so a one-second "ok" can't flip a Portuguese conversation into English, while one clear English sentence of about 5 s or more does switch. Likely hallucinations (subtitle credits, a "Thank you." over silence, low-confidence text, "Mm-hmm") are dropped and listed in the log.
 4. **Merge:** each speaker's lines are joined into turns, and the turns are ordered by when they start. Someone else's short "ok" no longer cuts your sentence in two.
 5. **Clean up:** the session folder is deleted once the transcript is written. If transcription fails, the audio is kept and retried on the next run, up to 3 times. After that, `clara process` retries it. The log is at `~/Calls/.raw/process.log`.
-6. **Summarize:** unless the call was started with `--no-summary` (or `SUMMARY=off`), Claude or the local model writes `<call>.summary.md` from the transcript.
+6. **Summarize:** unless the call was started with `--no-summary` (or `SUMMARY` is `off`), Claude or the local model writes `<call>.summary.md` from the transcript.
 
 ## Tests
 

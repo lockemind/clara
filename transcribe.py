@@ -28,26 +28,32 @@ from pathlib import Path
 
 import numpy as np
 
+import clara_config
+
 SR = 16000
-CALLS_DIR = Path(os.environ.get("CALLS_DIR", Path.home() / "Calls")).expanduser()
+# Settings come from config.toml (clara_config.py), never from the environment.
+try:
+    CONFIG = clara_config.load()
+except clara_config.ConfigError as exc:
+    sys.exit(f"clara: {exc}")
+CALLS_DIR = Path(CONFIG["CALLS_DIR"])
 RAW_DIR = CALLS_DIR / ".raw"
-MODEL = os.environ.get("MODEL", "mlx-community/whisper-large-v3-mlx")
-LANGS = [l.strip() for l in os.environ.get("LANGS", "en,pt").split(",") if l.strip()]
-PROMPT = os.environ.get("PROMPT") or None
-KEEP_AUDIO = os.environ.get("KEEP_AUDIO", "0") == "1"
-DIARIZE = os.environ.get("DIARIZE", "1") == "1"
-DIARIZATION_MODEL = os.environ.get("DIARIZATION_MODEL", "pyannote/speaker-diarization-community-1")
+MODEL = CONFIG["MODEL"]
+LANGS = [l.strip() for l in CONFIG["LANGS"].split(",") if l.strip()]
+PROMPT = CONFIG["PROMPT"] or None
+KEEP_AUDIO = CONFIG["KEEP_AUDIO"]
+DIARIZE = CONFIG["DIARIZE"]
+DIARIZATION_MODEL = CONFIG["DIARIZATION_MODEL"]
 # Known voices, by name (filled by `clara name`), and each call's speaker voices.
-VOICES_FILE = Path(os.environ.get(
-    "VOICES_FILE", Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "clara" / "voices.json"))
+VOICES_FILE = Path(CONFIG["VOICES_FILE"])
 SPEAKERS_DIR = CALLS_DIR / ".speakers"
 # Summary after each transcript: "cloud" (Claude, through the claude CLI), "local" (an MLX
 # model, nothing leaves the Mac) or "off". `clara start --private/--cloud/--no-summary` overrides it per call.
-SUMMARY = os.environ.get("SUMMARY", "cloud")
-SUMMARY_MODEL = os.environ.get("SUMMARY_MODEL", "claude-opus-5-5")
+SUMMARY = CONFIG["SUMMARY"]
+SUMMARY_MODEL = CONFIG["SUMMARY_MODEL"]
 # The Claude account for cloud summaries: a Claude Code config dir (CLAUDE_CONFIG_DIR). Empty: claude's default.
-SUMMARY_CLAUDE_CONFIG_DIR = os.environ.get("SUMMARY_CLAUDE_CONFIG_DIR", "")
-LOCAL_SUMMARY_MODEL = os.environ.get("LOCAL_SUMMARY_MODEL", "mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit")
+SUMMARY_CLAUDE_CONFIG_DIR = CONFIG["SUMMARY_CLAUDE_CONFIG_DIR"]
+LOCAL_SUMMARY_MODEL = CONFIG["LOCAL_SUMMARY_MODEL"]
 SUMMARY_PROMPT = """\
 You are given the transcript of a work call, recorded and transcribed automatically. "Me" is the person who \
 recorded the call; the summary is for them. Speech may be in English and European Portuguese, and the automatic \

@@ -10,7 +10,8 @@ set -uo pipefail
 
 # SwiftBar runs plugins with a bare PATH; clara needs brew's tools and claude.
 export PATH="/opt/homebrew/bin:$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-clara="$HOME/.local/bin/clara"
+app="${CLARA_APP_DIR:-$HOME/.local/share/clara}"   # ~/.local/bin/clara links here
+clara="$app/clara"
 self="$0"
 
 fail() { osascript -e 'on run a' -e 'display alert "Clara" message (item 1 of a) as critical' -e 'end run' "$1" >/dev/null; }
@@ -29,6 +30,7 @@ start_detached() {
   plutil -insert EnvironmentVariables -dictionary "$plist"
   plutil -insert EnvironmentVariables.PATH -string "$PATH" "$plist"
   [[ -n "${XDG_CONFIG_HOME:-}" ]] && plutil -insert EnvironmentVariables.XDG_CONFIG_HOME -string "$XDG_CONFIG_HOME" "$plist"
+  [[ -n "${CLARA_APP_DIR:-}" ]] && plutil -insert EnvironmentVariables.CLARA_APP_DIR -string "$CLARA_APP_DIR" "$plist"
   plutil -insert RunAtLoad -bool true "$plist"
   plutil -insert AbandonProcessGroup -bool true "$plist"   # the recorder outlives `clara start`
   plutil -insert StandardOutPath -string "$log" "$plist"
@@ -94,9 +96,14 @@ summarize_picked() {
   done
 }
 
-# The config's defaults, for the Start submenu and "Open Calls folder"
-CALLS_DIR="$HOME/Calls"; SUMMARY=cloud
-source "${XDG_CONFIG_HOME:-$HOME/.config}/clara/config" 2>/dev/null
+# CALLS_DIR and SUMMARY (for "Open Calls folder" and the Start submenu) from the same
+# clara_config.py as clara. A broken config shows its error, and no actions: every one would fail.
+if ! cfg=$("$app/venv/bin/python" "$app/clara_config.py" --shell 2>&1); then
+  echo "⚠"; echo "---"
+  sed 's/$/ | size=12/' <<<"${cfg:-clara: could not read the config — is Clara installed in $app?}"
+  exit 0
+fi
+eval "$cfg"
 
 case "${1:-}" in
   ask)  ask_and_start "${2:-}"; exit ;;

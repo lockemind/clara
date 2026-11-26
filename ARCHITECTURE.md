@@ -29,7 +29,8 @@ clara/
 ├── clara           # Bash CLI: start/stop recording, status, manual processing, device listing
 ├── clara-menu.sh   # SwiftBar plugin: recording state in the menu bar, Start… dialog, Stop
 ├── transcribe.py   # Python: VAD → per-chunk language detection → Whisper → merge → Markdown
-├── install.sh      # Homebrew deps, venv, config file, model warm-up, symlink into ~/.local/bin
+├── clara_config.py # every config key and default; reads config.toml for clara, the menu and transcribe.py
+├── install.sh      # Homebrew deps, venv, starter config.toml, model warm-up, symlink into ~/.local/bin
 ├── requirements.txt # pinned Python dependencies, installed into the venv
 ├── tests/          # unit tests for the pure logic in transcribe.py (unittest, no audio or model)
 └── README.md       # User-facing setup and usage
@@ -53,9 +54,10 @@ Runtime dependencies:
 Installed layout:
 
 ```
-~/.local/share/clara/              # app: clara, transcribe.py, venv/
+~/.local/share/clara/              # app: clara, clara-menu.sh, record.py, transcribe.py, clara_config.py, venv/
 ~/.local/bin/clara                 # symlink → app/clara
-~/.config/clara/config             # bash-sourced config
+~/.config/clara/config.toml        # config (TOML), see §6
+~/.config/clara/voices.json        # known voices
 ~/.cache/huggingface/hub/          # Whisper model (~3 GB) and the pyannote speaker model
 ~/Calls/                           # transcripts (*.md)
 ~/Calls/.raw/                      # in-flight sessions, lock, process.log
@@ -136,7 +138,7 @@ Session states, derived from which marker files exist:
 | Pending | `done` exists | The transcriber picks it up |
 | Failed | `done` + `failed` exist, `attempts` < 3 | Kept. Retried on the next background run or by `clara process` |
 | Given up | `done` + `failed` exist, `attempts` ≥ 3 | Kept. Skipped by background runs, retried only by `clara process` |
-| Finished | the folder is gone (or `done` was renamed to `transcribed` when `KEEP_AUDIO=1`) | Transcript is in `~/Calls/` |
+| Finished | the folder is gone (or `done` was renamed to `transcribed` when `KEEP_AUDIO = true`) | Transcript is in `~/Calls/` |
 
 An imported session (`clara import`) is created directly in the Pending state: the copy, `title`, `summary` and `started` are written first and `done` last, so a crash mid-copy leaves a folder processing ignores. Its line in `imported.tsv` is appended after `done`, so a crash in between imports the file again rather than losing it.
 
@@ -155,7 +157,9 @@ Folder naming: `YYYY-MM-DD_HHMM_<slug>`. The slug is the lowercase title with no
 | `clara voices` | Lists the known voices and how many samples each has |
 | `clara summarize CALL [--private\|--cloud] [--overwrite] [--allow-cloud] [--background]` | Writes `<call>.summary.md` (5.9). Without a mode flag it uses `SUMMARY`, or `cloud` when that is `off`. The checks run in this order: a summary file or a path outside `CALLS_DIR` exits 1; an existing summary without `--overwrite` exits 4 (also in a terminal); a cloud summary of a call recorded `local`, `off` or unknown exits 3 unless `--allow-cloud` is given or you answer `y` to the `[y/N]` question in a terminal. `--background` returns after the checks and writes the summary in a detached process |
 | `clara devices` | Lists avfoundation audio devices, to find exact names for the config |
-| `clara doctor` | Checks ffmpeg, the capture and mic devices, the Multi-Output Device, the installed transcriber and the downloaded model. Exits non-zero if anything is missing |
+| `clara doctor` | Checks ffmpeg, the capture and mic devices, the Multi-Output Device, the installed transcriber, the Whisper model, the speaker model named by `DIARIZATION_MODEL` (when `DIARIZE` is on) and the summary prerequisites. Exits non-zero if anything is missing |
+
+Every command except the usage first reads the config (§6). A config error stops it with the message and exit 1 before anything else happens, so a bad config never half-starts a recording.
 
 ### 4.4.1 Menu bar (`clara-menu.sh`)
 
@@ -167,6 +171,7 @@ A SwiftBar plugin, linked into SwiftBar's plugin folder as `clara.5s.sh` by `ins
 - **Import recordings…** is shown in every state. It opens `choose file of type {"public.audio"} with multiple selections allowed` and runs `clara import` directly (no launchd: importing needs no mic). Cancel does nothing; a failure shows the output in an alert.
 - **Summarize a call** is shown in every state, a submenu with **Cloud summary (Claude)…** and **Private summary (on this Mac)…**. Each opens `choose file of type {"net.daringfireball.markdown", "public.plain-text"}` in `CALLS_DIR` and runs `clara summarize <file> --cloud|--private --background` directly (no launchd: no mic, and a private summary just waits on the summary lock). The plugin holds no rules of its own: it maps the exit status to a dialog and re-runs with the flag the dialog adds, keeping earlier ones. Exit 4 → "<call> already has a summary. Replace it?" (Cancel default; Replace adds `--overwrite`). Exit 3 → the CLI's first output line, which says why, plus "Send it to Claude anyway?" (Cancel default; Send anyway adds `--allow-cloud`). The overwrite check comes first, so a private call with a summary picked for a cloud summary gets both dialogs in turn. Any other non-zero status shows the output in an alert, e.g. when a `.summary.md` is picked (the picker can't tell those apart).
 - SwiftBar gives plugins a bare `PATH`, so the script sets one with Homebrew's and `~/.local/bin`.
+- **Config.** `CALLS_DIR` and `SUMMARY` come from `clara_config.py --shell`, like in `clara`, so the menu has no defaults of its own. If the config is broken, the menu shows `⚠` with the error and no actions: each would fail with the same message. It runs `clara` from the app folder (`CLARA_APP_DIR`, default `~/.local/share/clara`, which `~/.local/bin/clara` links to), so a test app folder is used end to end; the launchd job gets `CLARA_APP_DIR` and `XDG_CONFIG_HOME` too.
 
 ### 4.5 Silence check
 
@@ -215,7 +220,7 @@ The call-track check can't tell wrong routing from a call where nobody has made 
 - `name_speakers()` renames pyannote's labels to "Speaker 1", "Speaker 2"… in order of first appearance. With one speaker the track's label stays: "Others", so 1:1 calls read as before, or "Speaker 1" for an imported recording.
 - `recognize()` then replaces labels with names from known voices (5.4).
 
-Diarization is optional (`DIARIZE=0` turns it off). If it fails (the model isn't downloaded, for example), the error is logged, the transcript gets a warning, and the track is transcribed with its single label ("Others", or "Speaker 1" for an imported recording). A call is never lost because of it.
+Diarization is optional (`DIARIZE = false` turns it off). If it fails (the model isn't downloaded, for example), the error is logged, the transcript gets a warning, and the track is transcribed with its single label ("Others", or "Speaker 1" for an imported recording). A call is never lost because of it.
 
 The model is gated on Hugging Face: it needs an accepted licence and a login once to download (`transcribe.py --warmup`). After that it loads from the cache with `HF_HUB_OFFLINE=1`, like Whisper.
 
@@ -223,7 +228,7 @@ The model is gated on Hugging Face: it needs an accepted licence and a login onc
 
 pyannote returns one voice embedding per speaker (the centroid of that speaker's segment embeddings). They feed a small voice library:
 
-- **Per call:** after the transcript is written, each separated speaker's embedding is saved in `~/Calls/.speakers/<call>.json`, keyed by the label in the transcript. It is kept with the transcript, not the audio, so it survives `KEEP_AUDIO=0`.
+- **Per call:** after the transcript is written, each separated speaker's embedding is saved in `~/Calls/.speakers/<call>.json`, keyed by the label in the transcript. It is kept with the transcript, not the audio, so it survives `KEEP_AUDIO = false`.
 - **Library:** `clara name CALL WHO NAME` renames `WHO` in that transcript, moves the key in the call's file, and appends the embedding to `~/.config/clara/voices.json` as `{name: [{"call", "voice"}, …]}`. Naming the same speaker of the same call twice doesn't add a duplicate.
 - **Matching:** for every speaker and known person, the score is the best cosine similarity to any of that person's samples. Pairs are taken best first; a pair at or above `MIN_VOICE_SIMILARITY` gives the speaker that name, and each name goes to one speaker per call at most. Others keep "Speaker N" (or "Others"), and the transcript header shows the `clara name` command.
 
@@ -298,7 +303,7 @@ Each line ends with two trailing spaces, so lines render as hard line breaks in 
 
 The front matter records the session's summary mode (`cloud`, `local` or `off`), so the consent check in 5.9 still works once `.raw/<session>/` is deleted. It is plain `key: value` lines between `---` fences, written and read by hand (`split_front_matter()`), with no YAML dependency. It is prepended after the naming hint is inserted, so the hint's index into the header stays right. `clara name` replaces speaker tags only, so it never touches it. Transcripts written before this have none.
 
-4. Cleanup: `shutil.rmtree(session)`, or rename `done` → `transcribed` when `KEEP_AUDIO=1`.
+4. Cleanup: `shutil.rmtree(session)`, or rename `done` → `transcribed` when `KEEP_AUDIO = true`.
 5. Notification: "Transcript ready: …" or "Transcription failed: …".
 
 ### 5.8 Failure handling
@@ -327,29 +332,41 @@ Model choice, compared on two real calls (a 46-min bilingual stand-up and a 1:1)
 
 ## 6. Configuration
 
-`~/.config/clara/config` is sourced by bash. Values reach Python through exported environment variables.
+`${XDG_CONFIG_HOME:-~/.config}/clara/config.toml`, in TOML, with flat upper-case keys. `clara_config.py` is the only place that knows the keys, their types and defaults:
 
-| Key | Default | Used by | Notes |
-|---|---|---|---|
-| `CALLS_DIR` | `~/Calls` | both | Transcripts go here, and sessions go in `.raw/` inside it |
-| `MIC_DEVICE` | `default` | clara | audio input device name (see `clara devices`) |
-| `CAPTURE_DEVICE` | `BlackHole 2ch` | clara | |
-| `CALL_OUTPUT` | `Calls Output` | clara | Multi-Output Device name |
-| `SWITCH_OUTPUT` | `1` | clara | Auto-switch the system output while recording |
-| `MODEL` | `mlx-community/whisper-large-v3-mlx` | py | e.g. `…whisper-large-v3-turbo` for more speed |
-| `LANGS` | `en,pt` | py | Allowed languages. Detection only chooses among these |
-| `PROMPT` | empty | py | Whisper `initial_prompt` |
-| `KEEP_AUDIO` | `0` | py | `1` keeps the WAVs |
-| `SILENCE_CHECK_SECONDS` | `30` | clara | Delay before warning that a track is still silent. `0` disables it |
-| `DIARIZE` | `1` | py | Diarize the call track. `0` labels every remote speaker "Others" |
-| `DIARIZATION_MODEL` | `pyannote/speaker-diarization-community-1` | py | Environment only, not in the config template |
-| `VOICES_FILE` | `~/.config/clara/voices.json` | both | Known voices. Set by `clara`, not in the config template |
-| `SUMMARY` | `cloud` | both | `cloud`, `local` or `off`; overridden per call by `clara start` flags (5.9) |
-| `SUMMARY_MODEL` | `claude-opus-5-5` | py | Claude model for cloud summaries |
-| `SUMMARY_CLAUDE_CONFIG_DIR` | empty | both | Claude account for cloud summaries: passed to `claude` as `CLAUDE_CONFIG_DIR`. Empty uses `claude`'s default login. `clara doctor` checks it with `claude auth status` |
-| `LOCAL_SUMMARY_MODEL` | `mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit` | py | MLX model for private summaries. Not in the config template |
+- `clara` and `clara-menu.sh` run `clara_config.py --shell` once per run and `eval` its output: one `KEY='value'` line per key, quoted with `shlex.quote`, booleans as `true`/`false`. This costs one bare Python start (~30 ms) and keeps a single table of defaults; a bash TOML parser was the alternative.
+- `transcribe.py` imports it and calls `load()` at start-up, so it never depends on what `clara` exported. That also covers the runs `clara` doesn't start (the detached `--background` summary, the install warm-up).
+- `install.sh` writes `clara_config.py --template` as the starter `config.toml`. A unit test parses the template back and checks it gives exactly the defaults, so the template can't drift from the table.
+- It uses only the standard library (`tomllib`, Python 3.12) and never imports numpy or `transcribe.py`. `clara` runs it with the venv's Python, because macOS's own `python3` has no `tomllib`; without the venv, `clara` stops and says to run `./install.sh`.
 
-Tuning constants in `transcribe.py`: `MIN_VOTE_SECONDS=2`, `FULL_VOTE_SECONDS=6`, `SWITCH_COST=1.5`, `MAX_CHUNK_SECONDS=28`, `MERGE_GAP_SECONDS=1.5`, `MAX_TURN_SECONDS=60`, `MIN_PIECE_SECONDS=0.5`, `MIN_VOICE_SIMILARITY=0.7`, `BLEED_RATIO=0.15`, `MIN_AVG_LOGPROB=-1.5`, `MAX_ATTEMPTS=3`, the hallucination lists, plus the VAD parameters in `speech_chunks()`. The language and filter values were tuned on real recordings kept with `KEEP_AUDIO=1`.
+Rules, all checked before a command does anything:
+
+- No file: every default applies. Only `XDG_CONFIG_HOME` is read from the environment; `CALLS_DIR=… clara …` changes nothing.
+- An old bash `config` with no `config.toml` beside it stops every command with a message naming both files. The old file is never opened, converted or deleted. With both present, `config.toml` is read and `config` ignored.
+- Invalid TOML, an unknown key (with "did you mean" for a near miss, matched case-insensitively), a value of the wrong type, `0`/`1` for a switch, a negative `SILENCE_CHECK_SECONDS` or an unknown `SUMMARY` mode all stop with `clara: <file>: <problem>` and exit 1.
+- A value that is `~` or starts with `~/` gets the home folder, in the path-like keys only (`CALLS_DIR`, `VOICES_FILE`, `SUMMARY_CLAUDE_CONFIG_DIR` and the three model keys, which accept a local folder). Nothing else is expanded: `$HOME` stays literal.
+
+| Key | Default | Type | Used by | Notes |
+|---|---|---|---|---|
+| `CALLS_DIR` | `~/Calls` | path | both | Transcripts go here, and sessions go in `.raw/` inside it |
+| `MIC_DEVICE` | `default` | string | clara | audio input device name (see `clara devices`) |
+| `CAPTURE_DEVICE` | `BlackHole 2ch` | string | clara | |
+| `CALL_OUTPUT` | `Calls Output` | string | clara | Multi-Output Device name |
+| `SWITCH_OUTPUT` | `true` | bool | clara | Auto-switch the system output while recording |
+| `SILENCE_CHECK_SECONDS` | `30` | whole number ≥ 0 | clara | Delay before warning that a track is still silent. `0` disables it |
+| `MODEL` | `mlx-community/whisper-large-v3-mlx` | path | py, doctor | e.g. `…whisper-large-v3-turbo` for more speed |
+| `LANGS` | `en,pt` | string | py | Allowed languages, comma-separated. Detection only chooses among these |
+| `PROMPT` | empty | string | py | Whisper `initial_prompt` |
+| `KEEP_AUDIO` | `false` | bool | py | `true` keeps the WAVs |
+| `DIARIZE` | `true` | bool | py, doctor | Diarize the call track. `false` labels every remote speaker "Others" |
+| `DIARIZATION_MODEL` | `pyannote/speaker-diarization-community-1` | path | py, doctor | pyannote pipeline. `clara doctor` checks its cache folder |
+| `VOICES_FILE` | `voices.json` next to `config.toml` | path | py | Known voices. Commented out in the starter config |
+| `SUMMARY` | `cloud` | `cloud`, `local` or `off` | both | Overridden per call by `clara start` flags (5.9) |
+| `SUMMARY_MODEL` | `claude-opus-5-5` | string | py | Claude model for cloud summaries |
+| `SUMMARY_CLAUDE_CONFIG_DIR` | empty | path | both | Claude account for cloud summaries: passed to `claude` as `CLAUDE_CONFIG_DIR`. Empty uses `claude`'s default login. `clara doctor` checks it with `claude auth status` |
+| `LOCAL_SUMMARY_MODEL` | `mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit` | path | py, doctor | MLX model for private summaries |
+
+Tuning constants in `transcribe.py`: `MIN_VOTE_SECONDS=2`, `FULL_VOTE_SECONDS=6`, `SWITCH_COST=1.5`, `MAX_CHUNK_SECONDS=28`, `MERGE_GAP_SECONDS=1.5`, `MAX_TURN_SECONDS=60`, `MIN_PIECE_SECONDS=0.5`, `MIN_VOICE_SIMILARITY=0.7`, `BLEED_RATIO=0.15`, `MIN_AVG_LOGPROB=-1.5`, `MAX_ATTEMPTS=3`, the hallucination lists, plus the VAD parameters in `speech_chunks()`. The language and filter values were tuned on real recordings kept with `KEEP_AUDIO = true`.
 
 ---
 
@@ -363,7 +380,7 @@ Tuning constants in `transcribe.py`: `MIN_VOTE_SECONDS=2`, `FULL_VOTE_SECONDS=6`
 - **Bluetooth headphones** in a Multi-Output Device can drift or add latency. Keep BlackHole as the clock and put drift correction on the headphones.
 - Call apps whose speaker setting is pinned to a specific device (not "system default") bypass BlackHole.
 - **Track alignment** relies on both streams starting together in the same recorder process. There's no explicit sync correction for very long calls.
-- **Tuned on a handful of calls.** The language and filter thresholds come from a few real Portuguese-heavy calls; keep `KEEP_AUDIO=1` for a while on new kinds of calls (mostly English, many speakers) to check them.
+- **Tuned on a handful of calls.** The language and filter thresholds come from a few real Portuguese-heavy calls; keep `KEEP_AUDIO = true` for a while on new kinds of calls (mostly English, many speakers) to check them.
 
 ---
 

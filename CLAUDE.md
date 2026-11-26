@@ -7,16 +7,17 @@ Records calls on macOS (mic + call audio as two tracks) and transcribes them on-
 - `clara`: Bash CLI (`start`, `stop`, `status`, `process`, `name`, `voices`, `summarize`, `devices`, `doctor`).
 - `record.py`: the recorder. PortAudio via `sounddevice`, one process for both tracks, stops on SIGTERM.
 - `transcribe.py`: the whole post-call pipeline (VAD → diarization → language choice → Whisper → hallucination filter → Markdown → summary).
-- `tests/test_transcribe.py`: unit tests for the pure logic.
+- `clara_config.py`: every config key and default, and the reader of `config.toml` for `clara`, the menu and `transcribe.py`. Stdlib only; never import numpy or `transcribe` from it.
+- `tests/test_transcribe.py`, `tests/test_clara_config.py`: unit tests for the pure logic and the config.
 - `openspec/`: OpenSpec specs (`specs/`, what Clara does) and changes (`changes/`, proposed behaviour changes).
 - `docs/initiatives/`: investigations and plans (see below).
 
 ## The repo is not what runs
 
-`install.sh` copies `clara`, `clara-menu.sh`, `record.py` and `transcribe.py` into `~/.local/share/clara/`, which has its own venv. `~/.local/bin/clara` points there. After changing a file, copy it over, or the user's next call still runs the old code:
+`install.sh` copies `clara`, `clara-menu.sh`, `record.py`, `transcribe.py` and `clara_config.py` into `~/.local/share/clara/`, which has its own venv. `~/.local/bin/clara` points there. After changing a file, copy it over, or the user's next call still runs the old code:
 
 ```bash
-cp clara clara-menu.sh record.py transcribe.py ~/.local/share/clara/
+cp clara clara-menu.sh record.py transcribe.py clara_config.py ~/.local/share/clara/
 ```
 
 A new Python dependency goes into `requirements.txt` (pinned) **and** has to be installed into `~/.local/share/clara/venv`.
@@ -25,13 +26,14 @@ A new Python dependency goes into `requirements.txt` (pinned) **and** has to be 
 
 - Unit tests: `~/.local/share/clara/venv/bin/python -m unittest discover tests` (there's no pytest).
 - `bash -n clara` after editing the CLI.
-- **Test recording without touching `~/Calls`:** point `XDG_CONFIG_HOME` at a temp dir whose `clara/config` is a copy of `~/.config/clara/config` with `CALLS_DIR` set to a temp dir and `SUMMARY="off"`. Then run `clara start --no-summary test`, play audio with `afplay`/`say`, and `clara stop`. Afterwards, put the system output back with `SwitchAudioSource -t output -s "<headset>"`.
+- **Test recording without touching `~/Calls`:** point `XDG_CONFIG_HOME` at a temp dir whose `clara/config.toml` is a copy of `~/.config/clara/config.toml` with `CALLS_DIR` set to a temp dir and `SUMMARY = "off"`. Environment variables such as `CALLS_DIR=…` are ignored; only the file counts. Then run `clara start --no-summary test`, play audio with `afplay`/`say`, and `clara stop`. Afterwards, put the system output back with `SwitchAudioSource -t output -s "<headset>"`.
+- **Test the repo's files without installing them:** make a temp folder with symlinks to `clara`, `clara-menu.sh`, `record.py`, `transcribe.py`, `clara_config.py`, and `venv` → `~/.local/share/clara/venv`, then run `CLARA_APP_DIR=<folder> XDG_CONFIG_HOME=<temp> ./clara …` (the menu honours `CLARA_APP_DIR` too).
 - To check audio capture, play a known 1 kHz tone (`ffmpeg -f lavfi -i "sine=f=1000:d=10"`) and check the duration and cuts in `others.wav`. Comparing the lengths of `me.wav` and `others.wav` also catches dropped samples.
 
 ## Data on the user's machine
 
-- Transcripts and summaries: `~/Calls/*.md`. Raw sessions: `~/Calls/.raw/<session>/`, kept only when the config has `KEEP_AUDIO=1`. The transcriber log is `~/Calls/.raw/process.log`.
-- Config: `~/.config/clara/config` (overrides the defaults at the top of `clara`). Known voices: `~/.config/clara/voices.json`.
+- Transcripts and summaries: `~/Calls/*.md`. Raw sessions: `~/Calls/.raw/<session>/`, kept only when the config has `KEEP_AUDIO = true`. The transcriber log is `~/Calls/.raw/process.log`.
+- Config: `~/.config/clara/config.toml` (TOML; overrides the defaults in `clara_config.py`). An old bash `~/.config/clara/config` may still sit beside it: it is no longer read, and Clara never touches it. Known voices: `~/.config/clara/voices.json`.
 - Treat transcripts and audio as private: read them locally, and never send them to an external service unless the user asks. Some calls must stay local only; check memory before sending one anywhere.
 
 ## Lessons already paid for
