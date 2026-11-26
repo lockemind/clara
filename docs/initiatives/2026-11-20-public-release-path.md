@@ -13,7 +13,8 @@ Taken on 2026-11-20.
 | Topic | Decision |
 |---|---|
 | Audience | Developers comfortable with a terminal and Homebrew. No support for non-technical users. |
-| History | The public repo starts from one clean commit under a personal identity. This repo keeps the full history. |
+| History | The public repo starts from one clean commit under a personal identity. This repo is that clean start: one commit, no remote yet. The full history is not in it, so every commit made here from now on is public history. |
+| Config format | TOML replaces the bash-sourced config file, with Python owning the defaults. The existing config format breaks, on purpose, while there is only one user. |
 | Internal docs | Publish `docs/initiatives/` and `openspec/changes/archive/`, scrubbed. |
 | Licence | MIT (matches every Python dependency). Not yet confirmed by the owner; assumed as the default. |
 | Install | A Homebrew tap replaces `install.sh` copying files. |
@@ -30,7 +31,7 @@ Three explorations ran: a release-readiness audit of the tree and full history, 
 
 ### What blocks publishing
 
-- A work email is the author and committer of all 60 commits, and the nine oldest carry an employer name in the author field. Only a history rewrite or a fresh history fixes this.
+- A work email is the author and committer of all 60 commits of the original history, and the nine oldest carry an employer name in the author field. Only a history rewrite or a fresh history fixes this. Fixed here by the fresh start: this repo's single commit uses a GitHub noreply address.
 - `install.sh:47` writes an example `PROMPT` containing an employer name and what looks like a client and project name into every new user's config. `clara:30` already has a neutral example.
 - `docs/initiatives/2026-10-27-garbled-call-track.md` (lines 7, 35, 36) names a colleague, a real session name and a personal to-do.
 - There is no LICENSE.
@@ -52,7 +53,8 @@ Not checked, and only the owner can: whether the example names in tests and docs
 
 - **Install.** `install.sh` copies four files with no version marker. The venv is created only if missing and the config template is written once, so it already lacks `LOCAL_SUMMARY_MODEL` and `DIARIZATION_MODEL`.
 - **Config.** The config file is sourced by bash. Python sees only exported keys, and the export list is repeated at `clara:82`, `:186` and `:248`. `clara-menu.sh:98-99` sources it again with its own copy of the defaults.
-- **Bug.** `DIARIZATION_MODEL` is in none of the export lists, so setting it in the config does nothing, and `doctor` checks a hard-coded pyannote cache path (`clara:290`).
+- **`DIARIZATION_MODEL`.** It is in none of the export lists, so setting it in the config does nothing. This is specified, not a bug: `openspec/specs/configuration/spec.md:41` and `ARCHITECTURE.md:345` both say "environment only". Changing it means modifying that requirement.
+- **Bug.** `doctor` checks a hard-coded pyannote cache path (`clara:290`), whatever the diarization model is.
 - **Status is prose.** `clara-menu.sh` decides its state by matching the wording of `clara status`. There is no machine-readable status, session state or transcription progress.
 - **Process management.** `nohup … &`, a pid file checked with `kill -0`, a fixed `sleep 1.5` start check, and `is_running` implemented twice (bash and Python).
 - **Mic permission.** The menu starts the recorder through a temporary launchd job (`clara-menu.sh:18-48`) so the microphone grant attaches to the right process.
@@ -96,6 +98,7 @@ Apple's documentation pages could not be read by the research tooling, so the Ap
 ### Wrong turns
 
 - The first instinct for "configurable cloud and local models" was a provider interface across transcription, diarization and summary. The seam map argued against it: language identification uses mlx-whisper internals and shares the ASR model, the hallucination filter depends on Whisper-only fields, and `voices.json` stores embeddings with no model id. Scope was cut to the summary step, where the interface is a string in and a string out.
+- `DIARIZATION_MODEL` not reaching Python was first filed as a `bugfix`. The configuration spec requires exactly that behaviour, so a reproduce check has nothing to fail against. It also would have added a key to three export lists that the config change deletes. It moved into the config change.
 - "Replace SwiftBar with a native app" first read as a rewrite of the recorder too. Kept as a shell over the CLI; native capture is a separate, later phase behind a spike.
 
 ## Plan
@@ -112,9 +115,10 @@ Each phase that changes behaviour is one or more OpenSpec changes. Phases 1 to 3
 
 ### Phase 1: foundations (OpenSpec changes)
 
-- `bugfix`: `DIARIZATION_MODEL` not reaching Python, and `doctor` checking a fixed path.
-- `spec-driven`: a machine-readable contract, `clara status --json` (state, session, elapsed, warnings, pending and failed counts) and JSON for the summarize outcomes that today are exit codes plus a first line of text.
-- `spec-driven`: one definition of config. A single place for defaults and for the keys passed to Python, read by the CLI and the menu alike.
+In this order, because the status contract and the providers both sit on the config.
+
+- `spec-driven`: one definition of config, in TOML. Python owns the defaults and the CLI and the menu read them from one place, so the three export lists and the second default table go away. `DIARIZATION_MODEL` becomes an ordinary key, and `doctor` checks the configured model's cache path. To settle in the design: what happens to an existing bash config, how the bash CLI gets its values, and the rule for `~` and `$HOME` in paths.
+- `spec-driven`: a machine-readable contract, `clara status --json` (state, session, elapsed, warnings, pending and failed counts) and JSON for the summarize outcomes that today are exit codes plus a first line of text. It also carries what a menu needs from the config (the calls folder, the default summary mode), since a native app cannot read the config the way the SwiftBar plugin sources it today.
 - `bugfix`: notification quoting, after reproducing it.
 
 ### Phase 2: summary providers (OpenSpec change, `spec-driven`)
@@ -133,7 +137,7 @@ Each phase that changes behaviour is one or more OpenSpec changes. Phases 1 to 3
 - A version in the CLI (`clara --version`), so "which code is running" has an answer.
 - README rewritten for a stranger: requirements and download sizes first, the Hugging Face gate, how to change languages, what leaves the machine and when.
 - `CONTRIBUTING.md`, and CI on a macOS arm64 runner: `bash -n`, `openspec validate --all --strict`, unit tests from a fresh clone.
-- A final scan of the tree, then the public repo created from one commit.
+- A final scan of the tree and of every commit, then this repo is pushed to a new public remote.
 
 ### Phase 4: native menu-bar app (OpenSpec change, `spec-driven`)
 
@@ -149,13 +153,15 @@ Each phase that changes behaviour is one or more OpenSpec changes. Phases 1 to 3
 
 ## Verification
 
-Phase 0: a search of every tracked file for the employer, client, project and colleague names, the real session name, the owner's first name, device brands, the real recording's file name and absolute home paths finds only the copyright line in `LICENSE`. That search also turned up the real recording's file name in a unit test, which the audit had missed; it now uses an invented one. Unit tests and `openspec validate --all --strict` pass. Each later phase verifies through its own OpenSpec change. Phase 3 has one extra gate: a search of the single public commit for the names and identities listed under *What blocks publishing*.
+Phase 0: a search of every tracked file for the employer, client, project and colleague names, the real session name, the owner's first name, device brands, the real recording's file name and absolute home paths finds only the copyright line in `LICENSE`. That search also turned up the real recording's file name in a unit test, which the audit had missed; it now uses an invented one. Unit tests and `openspec validate --all --strict` pass. Each later phase verifies through its own OpenSpec change. Phase 3 has one extra gate: a search of every commit in this repo, content and author fields, for the names and identities listed under *What blocks publishing*.
 
 ## Follow-ups
 
 - Owner: check the employer's position on publishing this before phase 3.
 - Owner: confirm MIT, and confirm the example names in tests and docs are invented.
-- Decide the public repository name. The README says `clara`; this repo is `call-transcripts`.
+- Decide the public repository name. The README and this folder say `clara`; the original repo was `call-transcripts`.
+- Decide whether to publish only after phase 2. The config format, the JSON contract, the `SUMMARY` values and flags, and the transcript front matter are free to break now and become compatibility promises once published; phases 1 and 2 settle them.
+- Before designing phase 3 around them, check two assumptions: that a tap formula can build a venv with torch, MLX and pyannote at install time, and that the Swift app builds without full Xcode.
 - Decide whether English and Portuguese stay the default languages or setup asks.
 - Not planned, noted for later: `voices.json` should record which model made each embedding, or a future diarization model change silently invalidates the library.
 - Not planned: switchable transcription or diarization. Revisit only with a concrete need, since the two-track design keeps diarization local whatever the ASR provider.
