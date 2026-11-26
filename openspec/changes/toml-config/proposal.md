@@ -29,6 +29,8 @@ None.
 - `configuration`: the file is TOML at a new path, not bash; settings reach every component from one definition, not through exported environment variables; `DIARIZATION_MODEL` is a config key; new behaviour for an old bash config, invalid TOML and unknown keys; the rule for `~` in paths.
 - `installation`: the starter config is `config.toml` with every key; the config module is among the installed files.
 - `audio-setup`: `clara doctor` checks the speaker model named by `DIARIZATION_MODEL`.
+- `processing`, `diarization`, `known-voices`, `transcription`, `audio-import`: switches are written as TOML booleans (`KEEP_AUDIO` is `true`) instead of `KEEP_AUDIO=1`. Wording only; the behaviour is the same.
+- `summary`: the account example uses `~/.claude-work`, since `$HOME` is no longer expanded.
 
 `menu-bar` keeps its requirements: it still marks the config's `SUMMARY` as the default and opens `CALLS_DIR`. Only how it reads them changes.
 

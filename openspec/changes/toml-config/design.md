@@ -27,7 +27,6 @@ The decisions agreed with the owner are in the proposal ("Decisions for the desi
 - Reshaping the summary keys or changing the `SUMMARY` default (`summary-providers`).
 - Machine-readable status (`status-json`).
 - Changing how `record.py` gets its devices.
-- Rewording the other specs that write switches as `KEEP_AUDIO=1` or `DIARIZE=0` (`processing`, `diarization`, `known-voices`, `transcription`, `audio-import`). They still read correctly as "on" and "off"; see Findings.
 
 ## Decisions
 
@@ -117,7 +116,7 @@ Written during the overnight apply, with no owner available. Every judgement cal
 8. When the config is broken, the menu shows `⚠` with the error and no actions (decision 5).
 9. The menu runs `clara` from the app folder rather than `~/.local/bin/clara`, and passes `CLARA_APP_DIR` to launchd. Same file in a normal install; needed to test the menu without the installed copy. Because the launchd start is the path where microphone access is delicate, the manual menu check (task 4.3) records once from the menu.
 10. `install.sh` writes no starter `config.toml` and skips the model warm-up when only the old `config` exists: a starter file would silently replace the owner's settings with defaults, and the warm-up would fail on the missing config anyway.
-11. Other specs still write switches as `KEEP_AUDIO=1`, `DIARIZE=0` (`processing`, `diarization`, `known-voices`, `transcription`, `audio-import`). The proposal lists only `configuration`, `installation` and `audio-setup` as modified, so those are left; they still read correctly as on/off. Follow-up: reword them in a small docs-only change, or when each is next touched. The repo docs (README, ARCHITECTURE, CLAUDE.md) were converted to the TOML spelling.
+11. Other specs still write switches as `KEEP_AUDIO=1`, `DIARIZE=0` (`processing`, `diarization`, `known-voices`, `transcription`, `audio-import`). The proposal lists only `configuration`, `installation` and `audio-setup` as modified, so those are left; they still read correctly as on/off. Resolved on 2026-11-26 after review: they were added to this change as wording-only MODIFIED deltas, together with the `summary` scenario that set `SUMMARY_CLAUDE_CONFIG_DIR="$HOME/.claude-work"`, which was no longer true once `$HOME` stopped being expanded. The repo docs (README, ARCHITECTURE, CLAUDE.md) were converted to the TOML spelling.
 12. `menu-bar` is not modified as a capability (as the proposal says), although decision 5 adds a visible error state. It is the error case of "marks the config's `SUMMARY`", not a new feature.
 
 **Not done overnight** (hard limits for this run): copying into `~/.local/share/clara/`, running `install.sh`, any recording, playing audio, `SwitchAudioSource`, and the menu in SwiftBar. The end-to-end check ran the worktree's files from a temp app folder (symlinks, the installed venv used read-only) with a temp `XDG_CONFIG_HOME` and `CALLS_DIR`; `doctor` ran with `SWITCH_OUTPUT = false` so it would not call `SwitchAudioSource`.
