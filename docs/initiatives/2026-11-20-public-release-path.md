@@ -1,6 +1,6 @@
 # Path to a public Clara
 
-**Status:** open (phase 0 done, phases 1 to 5 not started)
+**Status:** open (phase 0 done; phase 1 under way: `toml-config` built, `status-json` planned; phases 2 to 5 not started)
 
 ## Problem
 
@@ -75,7 +75,7 @@ A native app must replicate: the state icon with elapsed time and status warning
 - Comparable open-source recorders are SwiftUI menu-bar agents. `MenuBarExtra` is the default choice; its known limits are no programmatic open/close and a blocking `.menu` style.
 - An app with its own `NSMicrophoneUsageDescription` may make the launchd workaround unnecessary, but only if the app is the responsible process for the recorder. Not verified.
 - Bundling Python into a signed app is a known notarization problem. Keeping the pipeline out of process avoids it, and building from source avoids Gatekeeper altogether.
-- A locally built app is ad hoc signed. Permission grants key on code identity, so the microphone grant may reset after each upgrade. Not confirmed from a primary source.
+- A locally built app is ad hoc signed. An Apple support engineer confirms on the developer forums that ad hoc signed code has no stable identity, so the system cannot tell a rebuilt app from a new one and asks again (said for Screen Recording; microphone and System Audio Recording use the same mechanism, inferred). Expect a new prompt, or a silent denial, after every upgrade. One blog post reports that a self-signed certificate keeps grants across rebuilds; unverified.
 
 ### Native capture
 
@@ -93,7 +93,38 @@ Apple's documentation pages could not be read by the research tooling, so the Ap
 
 - A Homebrew formula builds from source, so it is never quarantined and needs no signing.
 - The official cask repository now requires signed, notarized apps. An own tap has no such rule.
+- Homebrew 6.0 (June 2026) asks users to trust a third-party tap explicitly before it runs. One more line in the install steps.
 - Dependency licences do not block publishing. BlackHole (GPL-3.0) and ffmpeg are installed by the user, not shipped. The pyannote model is gated per user and believed to be CC-BY-4.0; confirm on its model page.
+
+### Packaging spikes (desk research, 2026-11-26)
+
+Two phase 3 assumptions were checked by reading docs and existing formulae, and by looking at this Mac's toolchain. Nothing was built.
+
+**A Python venv from a tap.** An own tap may run `pip`: Homebrew's packaging rules are written for homebrew-core and leave other trade-offs to third-party taps. A strict formula is still a poor fit:
+- It needs every package as a checksummed `resource`, built from source, so torch and MLX would mean a long build or a hand-kept list of wheels tied to one macOS.
+- Each upgrade reinstalls into a new versioned folder, so the whole venv (1.7 GB today, torch 582 MB of it) downloads again every time.
+- `requirements.txt` pins only top-level packages. torch and torchaudio come in unpinned through pyannote and silero-vad, so any packaging needs a full lock file first.
+- The ML formulae that exist (`openai-whisper`, `mlx`, `mlx-lm`) are in homebrew-core and build on core's own `pytorch` and current Python, not 3.12. No tap was found that installs an ML stack from PyPI.
+
+Recommended shape: the formula installs the scripts and declares ffmpeg, switchaudio-osx and Python, and a `clara setup` command builds the venv with `uv` from a lock file. Upgrades are fast and the venv is rebuilt only when the lock changes. Open points:
+- `brew uninstall` does not remove a venv that lives outside the formula's folder.
+- `brew audit --strict` may object to building the venv during install.
+- Not confirmed whether the post-install sandbox allows network access.
+
+`clara setup` is also where `summary-providers` puts the first-run question, so the two fit together.
+
+**The Swift app without Xcode.** Yes, for an app made only of code. The Command Line Tools here have Swift 6.4 and the macOS 26 SDK with SwiftUI and AppKit. `actool` and `ibtool` are missing, so there can be no asset catalogs or storyboards.
+
+The recipe:
+1. `swift build -c release`.
+2. Assemble `Clara.app/Contents/{MacOS,Resources}` by hand.
+3. Write an `Info.plist` with `LSUIElement` and the usage descriptions.
+4. Use an `.icns` icon.
+5. Run `codesign -s -`.
+
+Several open-source menu-bar apps build this way. homebrew-core's Swift formulae declare `depends_on xcode: :build`; that is core's convention, not something a tap needs (inferred). No formula was found that builds a SwiftUI `.app`, and a formula would need a caveat to link the app into `/Applications`.
+
+The real cost is permissions: see *Native app* above. Grants reset on each upgrade unless the app is signed with a stable identity.
 
 ### Wrong turns
 
@@ -161,7 +192,9 @@ Phase 0: a search of every tracked file for the employer, client, project and co
 - Owner: confirm MIT, and confirm the example names in tests and docs are invented.
 - Decide the public repository name. The README and this folder say `clara`; the original repo was `call-transcripts`.
 - Decide whether to publish only after phase 2. The config format, the JSON contract, the `SUMMARY` values and flags, and the transcript front matter are free to break now and become compatibility promises once published; phases 1 and 2 settle them.
-- Before designing phase 3 around them, check two assumptions: that a tap formula can build a venv with torch, MLX and pyannote at install time, and that the Swift app builds without full Xcode.
+- ~~Check that a tap can build the venv and that the Swift app builds without Xcode.~~ Done as desk research; see *Packaging spikes*. Both hold, with the `clara setup` shape for the venv.
+- Before phase 3: produce a full lock file (torch and torchaudio are unpinned today), and try `brew install` of a draft formula plus `clara setup` on a clean user account.
+- Before phase 4: decide how the app keeps its microphone grant across upgrades (a self-signed certificate is the candidate), and test it, since ad hoc signing loses the grant on every rebuild.
 - Decide whether English and Portuguese stay the default languages or setup asks.
 - Not planned, noted for later: `voices.json` should record which model made each embedding, or a future diarization model change silently invalidates the library.
 - Not planned: switchable transcription or diarization. Revisit only with a concrete need, since the two-track design keeps diarization local whatever the ASR provider.
