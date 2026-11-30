@@ -21,7 +21,9 @@ PY="$APP_DIR/venv/bin/python"
 die()    { echo "clara: $*" >&2; exit 1; }
 # With --json, an error is one JSON object on stdout, built by clara_config.py (ARCHITECTURE §4.4.2).
 fail()   { [[ "$JSON" == 1 && -x "$PY" ]] || die "$@"; "$PY" "$APP_DIR/clara_config.py" --error "$*"; exit 1; }
-notify() { osascript -e "display notification \"$1\" with title \"Clara\"" >/dev/null 2>&1 || true; }
+# The message is an argument, never script text: a quote in it would break the AppleScript, and
+# a crafted title would run as code (CLAUDE.md, "Lessons already paid for").
+notify() { osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "Clara"' -e 'end run' "$1" >/dev/null 2>&1 || true; }
 
 current_session() { [[ -f "$STATE" ]] && [[ -d "$(cat "$STATE")" ]] && cat "$STATE"; }
 is_running()      { [[ -f "$1/record.pid" ]] && kill -0 "$(cat "$1/record.pid")" 2>/dev/null; }

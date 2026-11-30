@@ -856,5 +856,54 @@ class SummarizeJsonTest(SummarizeCallTest):
         self.claude.assert_called_once()
 
 
+class NotifyTest(unittest.TestCase):
+    """Notification text is passed to osascript as an argument, never pasted into the script:
+    a quote would break it, and a crafted title would run (fix-notification-quoting)."""
+
+    MESSAGES = ['Summary written: 1:1 "Q4" review', "Summary failed: notes \\ (see process.log)",
+                'Summary written: x" & (do shell script "touch /tmp/clara-notify-marker") & "',
+                "No call audio captured yet — is the output set to 'Desk \"Main\" Output'?",
+                "Recording started \\"]
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.bin = Path(tmp.name)
+        self.record = self.bin / "calls.jsonl"
+        fake = self.bin / "osascript"  # records its arguments instead of showing anything
+        fake.write_text(f"#!{sys.executable}\nimport json, sys\n"
+                        f"open({str(self.record)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n")
+        fake.chmod(0o755)
+        self.path = f"{self.bin}:{os.environ['PATH']}"
+
+    def calls(self):
+        return [json.loads(line) for line in self.record.read_text().splitlines()]
+
+    def assertPassedAsArgument(self, args, msg):
+        scripts = [args[i + 1] for i, a in enumerate(args[:-1]) if a == "-e"]
+        self.assertIn(msg, args)
+        for script in scripts:
+            self.assertNotIn(msg, script)
+        self.assertEqual(scripts, ["on run argv", 'display notification (item 1 of argv) with title "Clara"', "end run"])
+
+    def test_transcriber_passes_the_message_as_an_argument(self):
+        with mock.patch.dict(os.environ, {"PATH": self.path}):
+            for msg in self.MESSAGES:
+                tr.notify(msg)
+        for args, msg in zip(self.calls(), self.MESSAGES, strict=True):
+            with self.subTest(msg=msg):
+                self.assertPassedAsArgument(args, msg)
+
+    def test_cli_passes_the_message_as_an_argument(self):
+        func = next(line for line in (ROOT / "clara").read_text().splitlines() if line.startswith("notify()"))
+        for msg in self.MESSAGES:
+            r = subprocess.run(["bash", "-c", f'{func}\nnotify "$1"', "_", msg], capture_output=True, text=True,
+                               env={**os.environ, "PATH": self.path})
+            self.assertEqual(r.returncode, 0, r.stderr)
+        for args, msg in zip(self.calls(), self.MESSAGES, strict=True):
+            with self.subTest(msg=msg):
+                self.assertPassedAsArgument(args, msg)
+
+
 if __name__ == "__main__":
     unittest.main()

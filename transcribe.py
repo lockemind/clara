@@ -137,8 +137,10 @@ def log(msg: str) -> None:
 
 
 def notify(msg: str) -> None:
-    subprocess.run(["osascript", "-e", f'display notification "{msg}" with title "Clara"'],
-                   capture_output=True)
+    # The message goes in as an argument, never into the script text: a quote would end the
+    # AppleScript string, and a crafted title (an imported file's name) would run as code.
+    subprocess.run(["osascript", "-e", "on run argv", "-e", 'display notification (item 1 of argv) with title "Clara"',
+                    "-e", "end run", msg], capture_output=True)
 
 
 def load_audio(path: Path) -> np.ndarray:

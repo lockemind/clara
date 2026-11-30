@@ -43,6 +43,7 @@ A new Python dependency goes into `requirements.txt` (pinned) **and** has to be 
 - Runs of exact zeros in `others.wav` are usually the call app gating silence, not lost audio. Only gaps inside speech matter.
 - A lot of "Speaker N" text that is just "E aí" or "Obrigado" is Whisper hallucinating on noise, not a real speaker.
 - The audio setup (*Calls Output* Multi-Output Device: BlackHole as clock, drift correction on the headset) is correct. Don't "fix" it the other way round.
+- Never paste text into AppleScript source (`osascript -e "… \"$msg\" …"`). Pass it with `on run argv` and read `item 1 of argv`. A quote in a call title broke every such notification, and a crafted title (an imported file's name) ran shell commands.
 
 ## Conventions
 

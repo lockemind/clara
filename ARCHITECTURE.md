@@ -50,7 +50,7 @@ Runtime dependencies:
 | `silero-vad` (+ PyTorch) | Voice activity detection, used to split audio at pauses |
 | `pyannote.audio` | Speaker diarization of the call track (`speaker-diarization-community-1`, gated on Hugging Face, downloaded once) |
 | `caffeinate` | Keeps the Mac awake while transcription runs |
-| `osascript` | macOS notifications |
+| `osascript` | macOS notifications. The message is passed as an argument (`on run argv` … `item 1 of argv`), never pasted into the script text: a quote would break it, and a call title (for an import, the file's name) would run as AppleScript. The menu's dialogs pass their text the same way |
 
 Installed layout:
 
