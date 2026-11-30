@@ -16,10 +16,11 @@ Depends on `toml-config` (one config definition) and, for the menu labels, on `s
   - cloud slot: `claude` CLI, Anthropic API, or an OpenAI-compatible endpoint;
   - local slot: in-process MLX, or an OpenAI-compatible endpoint on this Mac.
 - **Local is enforced, not inferred.** The local slot accepts only a loopback address (`localhost`, `127.0.0.1`, `::1`). Any other address there stops Clara with a message, and nothing is sent. So `--private` keeps its promise whichever provider is configured.
-- **Four providers** in the first version: OpenAI-compatible HTTP (base URL, model, optional key), Anthropic API (model, key), `claude` CLI (as today), in-process MLX (as today). The HTTP clients use the standard library.
+- **Four providers** in the first version: OpenAI-compatible HTTP (base URL, model, optional key), Anthropic API (model, key), `claude` CLI (as today), in-process MLX (as today). The OpenAI-compatible client uses the standard library; the Anthropic API goes through the official `anthropic` SDK (see Impact).
 - **Keys never live in the config file.** An API key is read from an environment variable, or from the macOS Keychain when the variable is not set. A key found in `config.toml` is an error. Background runs started from the menu have no shell environment, so the Keychain is the path that works there.
-- **BREAKING No cloud by default.** `SUMMARY` no longer defaults to `cloud`. Until the user chooses, calls are transcribed with no summary and Clara says once how to choose. A first-run question records the choice.
+- **BREAKING No cloud by default.** `SUMMARY` no longer defaults to `cloud`. Until the user chooses, calls are transcribed with no summary and `clara start` and `clara import` say how to choose. A new `clara setup` command asks the first-run question and records the choice; `install.sh` runs it.
 - **BREAKING Config keys renamed** to follow the slots: `SUMMARY_MODEL` becomes the cloud slot's model and `LOCAL_SUMMARY_MODEL` the local slot's. The old names are reported as unknown keys with the new name in the message.
+- **A cloud slot on this Mac is treated as local.** An OpenAI-compatible endpoint on `localhost`, `127.0.0.1` or `::1` in the cloud slot does not leave the Mac, so it needs no consent.
 - **The consent question names the destination.** "Send it to Claude anyway?" becomes a question naming the configured cloud provider and, for an OpenAI-compatible endpoint, its host. The flow is unchanged: `--allow-cloud`, the terminal question, exit 3 without a terminal.
 - **The summary says who wrote it.** The attribution line at the top of `<call>.summary.md` names the provider and the model, and the host for an OpenAI-compatible endpoint. The warning on local summaries stays.
 - **`clara doctor` checks the configured providers:** the CLI login as today, a key being present for the API providers, the endpoint answering for an OpenAI-compatible one, the model being downloaded for MLX. It fails only for the slot `SUMMARY` uses and mentions the other.
@@ -34,7 +35,9 @@ Today a cloud summary sends the fixed summary prompt and the transcript without 
 
 What is sent is the same in every case: the prompt and the transcript body. No audio, no voice embeddings, no file names beyond what the transcript text contains. The API key goes only to its own provider.
 
-Consent is given by configuring a cloud provider and choosing `cloud` as the mode (in config, or per call with `--cloud`). It is refused per call with `--private` or `--no-summary`, or for good by leaving the mode `off` or `local`. A call recorded as `local`, `off` or unknown is never sent without `--allow-cloud` or a `y` at the terminal, exactly as today. With no choice made, nothing is sent.
+A cloud slot pointed at an OpenAI-compatible endpoint on this Mac's own address is not counted as leaving the Mac, and is not checked for consent. Clara cannot tell whether such a local server forwards requests elsewhere; that is the user's own setup.
+
+Consent is given by choosing a cloud provider and `cloud` as the mode in `clara setup`, which shows what is sent and where and asks before saving, or per call with `--cloud`. It is refused per call with `--private` or `--no-summary`, or for good by leaving the mode `off` or `local`. A call recorded as `local`, `off` or unknown is never sent without `--allow-cloud` or a `y` at the terminal, exactly as today. With no choice made, nothing is sent.
 
 ## Capabilities
 
@@ -66,15 +69,18 @@ Consent is given by configuring a cloud provider and choosing `cloud` as the mod
   - `SUMMARY_CLAUDE_CONFIG_DIR`: unchanged, used by `claude-cli` only.
 - **Existing data:** transcripts in `~/Calls` keep their front matter and stay summarisable; existing summaries are not rewritten and keep their old attribution line. Pending sessions in `~/Calls/.raw` keep the mode in their `summary` file and are summarised by whichever provider that slot has when they are processed. The owner's `config.toml` needs the two renamed keys and an explicit `SUMMARY`.
 - **Docs:** `README.md` (requirements, Summaries, Config, and a plain statement of what leaves the machine and when), `ARCHITECTURE.md` (§1 Goals & constraints, §4.4.1 Menu bar, §5.9 Summary, §6 Configuration, §8 Extension points), `HOW-IT-WORKS.md` (the summary step), `CLAUDE.md` (the cloud-summary cautions).
-- **Dependencies:** none new. HTTP through `urllib`, the Keychain through the system `security` tool.
+- **Dependencies:** one new, the official `anthropic` Python SDK, pinned in `requirements.txt` and installed into the venv. Anthropic's guidance for Python projects is to call the API through its SDK, which handles retries, overload responses and model refusals. The OpenAI-compatible client uses `urllib`; the Keychain is read through the system `security` tool.
 
-## Open questions
+## Decisions
 
-To settle in the design, each with a proposed default:
+Agreed with the owner on 2026-11-26:
 
-- **Where the first-run question is asked.** Proposed: a `clara setup` command that the installer runs and the user can run again, writing the choice into `config.toml`. The alternative is asking inside `install.sh` only, which a Homebrew formula cannot do.
-- **The environment variable and Keychain item names.** Proposed: `ANTHROPIC_API_KEY` for the Anthropic provider and `CLARA_OPENAI_API_KEY` for the OpenAI-compatible one, so a key exported for another tool is not sent to an arbitrary endpoint by accident; Keychain items under the service name `clara`.
-- **One OpenAI-compatible key or one per slot.** Proposed: the local slot sends no key unless one is set under its own name.
-- **Whether a cloud provider on a loopback address needs consent.** Proposed: yes. The cloud slot is always treated as leaving the Mac, so the rule stays one sentence long.
-- **Long transcripts.** Today the whole transcript is sent in one request. Proposed: keep that, and report the provider's error when a model's context is too small. Chunking is out of scope.
-- **The summary prompt's language.** It asks for English sections today. Out of scope here; tracked in the release initiative with the default-languages question.
+- **First run:** a `clara setup` command asks and writes the choice into `config.toml`; `install.sh` runs it, and the user can run it again. A Homebrew formula cannot ask questions, and phase 3 needs `clara setup` to build the venv anyway.
+- **Key names:** `CLARA_ANTHROPIC_API_KEY` and `CLARA_OPENAI_API_KEY`, so a key exported for another tool is never picked up by accident. Keychain items under the service `clara`.
+- **Cloud slot on this Mac:** an OpenAI-compatible endpoint on a loopback address in the cloud slot counts as local and needs no consent. (The proposal had suggested always asking; the owner chose otherwise.)
+
+Defaults taken without a separate question:
+
+- The local slot sends no key unless one is set under its own name (`CLARA_LOCAL_OPENAI_API_KEY`).
+- Long transcripts are sent whole; a model whose context is too small is reported as an error, never cut short.
+- The summary prompt's language stays out of scope, tracked in the release initiative.
