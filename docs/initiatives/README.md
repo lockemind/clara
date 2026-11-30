@@ -6,6 +6,7 @@ Sections: **Status** (open / done / dropped), **Problem**, **Findings**, **Chang
 
 | Date | Initiative | Status |
 |---|---|---|
+| 2026-11-30 | [Status and summarize as JSON](../../openspec/changes/archive/2026-11-30-status-json/design.md) (OpenSpec change) | done |
 | 2026-11-30 | [Split the config keys requirement](../../openspec/changes/archive/2026-11-30-split-config-keys/proposal.md) (OpenSpec change) | done |
 | 2026-11-30 | [TOML config](../../openspec/changes/archive/2026-11-30-toml-config/design.md) (OpenSpec change) | done |
 | 2026-11-20 | [Path to a public Clara](2026-11-20-public-release-path.md) | open |

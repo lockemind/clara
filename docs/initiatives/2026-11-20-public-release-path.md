@@ -1,6 +1,6 @@
 # Path to a public Clara
 
-**Status:** open (phase 0 done; phase 1 under way: `toml-config` installed and archived 2026-11-30, `status-json` planned; phases 2 to 5 not started)
+**Status:** open (phase 0 done; phase 1 nearly done: `toml-config` and `status-json` installed and archived 2026-11-30, the notification-quoting bugfix not started; phase 2 `summary-providers` planned; phases 3 to 5 not started)
 
 ## Problem
 
