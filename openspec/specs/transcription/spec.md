@@ -23,7 +23,7 @@ The system SHALL label every line from `me.wav` as "Me". Lines from `others.wav`
 Verified by: manual
 
 #### Scenario: One-to-one call without diarization
-- **WHEN** `DIARIZE=0`
+- **WHEN** `DIARIZE` is `false`
 - **THEN** the transcript's speakers are only "Me" and "Others"
 
 ### Requirement: Silent tracks are not transcribed
@@ -91,7 +91,7 @@ A session holding a mixed recording (an imported file) SHALL be transcribed as a
 Verified by: manual
 
 #### Scenario: Conference talk
-- **WHEN** an imported 45-min talk is transcribed with `DIARIZE=0`
+- **WHEN** an imported 45-min talk is transcribed while `DIARIZE` is `false`
 - **THEN** every line is labelled "Speaker 1", and no line is labelled "Me"
 
 #### Scenario: Compressed format

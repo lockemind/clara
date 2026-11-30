@@ -26,7 +26,7 @@ The system SHALL copy each imported file into a new session folder under `<CALLS
 Verified by: unit
 
 #### Scenario: Audio not kept
-- **WHEN** `KEEP_AUDIO=0` and an imported recording has been transcribed
+- **WHEN** `KEEP_AUDIO` is `false` and an imported recording has been transcribed
 - **THEN** the session's copy is gone and the original file is unchanged
 
 ### Requirement: Start time of an imported recording

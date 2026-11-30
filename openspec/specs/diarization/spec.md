@@ -8,12 +8,12 @@ Tell apart the people on the call track, so each remote person gets their own la
 
 ### Requirement: The mic track is never separated
 
-When `DIARIZE` is `1` (the default), the system SHALL run speaker diarization (`DIARIZATION_MODEL`, default `pyannote/speaker-diarization-community-1`) on the call track and on an imported mixed recording, taking one speaker at a time. The mic track SHALL always be "Me".
+When `DIARIZE` is `true` (the default), the system SHALL run speaker diarization (`DIARIZATION_MODEL`, default `pyannote/speaker-diarization-community-1`) on the call track and on an imported mixed recording, taking one speaker at a time. The mic track SHALL always be "Me".
 
 Verified by: manual
 
 #### Scenario: Diarization off
-- **WHEN** `DIARIZE=0`
+- **WHEN** `DIARIZE` is `false`
 - **THEN** every call-track line is labelled "Others"
 
 #### Scenario: Imported talk with questions

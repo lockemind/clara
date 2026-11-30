@@ -13,7 +13,7 @@ After writing a transcript, the system SHALL save one voice embedding per separa
 Verified by: none
 
 #### Scenario: Audio not kept
-- **WHEN** `KEEP_AUDIO=0` and a call with two remote speakers is processed
+- **WHEN** `KEEP_AUDIO` is `false` and a call with two remote speakers is processed
 - **THEN** `.speakers/<call>.json` holds two voices even after the session folder is deleted
 
 #### Scenario: Naming yourself in an imported recording

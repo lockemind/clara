@@ -159,3 +159,5 @@ The commands assume this branch is merged into `~/lab/clara`. Before that, use t
    → a transcript appears in `$T/calls` once transcription finishes, and the system output is back on the headset (if not: `SwitchAudioSource -t output -s "<headset>"`).
 5. **Menu check** (task 4.3): the steps in tasks.md, including one recording started from the menu.
 6. **Rollback**, if needed: `git -C ~/lab/clara show 2da370e:clara > ~/.local/share/clara/clara` (same for `clara-menu.sh`, `transcribe.py`), then `rm ~/.local/share/clara/clara_config.py`. The old `config` was never touched.
+
+Archived on 2026-11-30, after the owner's menu recording with the installed copy (tasks 4.3, 6.5, 6.6). Syncing the deltas left the configuration spec's "Transcription keys and defaults" at 511 characters, over strict validation's 500 limit, because it lists every summary key too. The owner chose to archive with that warning; `summary-providers` moves the summary keys into their own requirement, which clears it.

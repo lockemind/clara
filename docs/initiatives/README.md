@@ -6,6 +6,7 @@ Sections: **Status** (open / done / dropped), **Problem**, **Findings**, **Chang
 
 | Date | Initiative | Status |
 |---|---|---|
+| 2026-11-30 | [TOML config](../../openspec/changes/archive/2026-11-30-toml-config/design.md) (OpenSpec change) | done |
 | 2026-11-20 | [Path to a public Clara](2026-11-20-public-release-path.md) | open |
 | 2026-11-18 | [Summarize a call from the menu](../../openspec/changes/archive/2026-11-18-add-summarize-from-menu/design.md) (OpenSpec change) | done (follow-ups open) |
 | 2026-11-12 | [Import recordings](../../openspec/changes/archive/2026-11-17-add-audio-import/design.md) (OpenSpec change) | done (follow-ups open) |

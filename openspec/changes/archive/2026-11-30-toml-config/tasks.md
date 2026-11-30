@@ -25,7 +25,7 @@
 
 - [x] 4.1 In `clara-menu.sh`, replace the defaults and `source` with an `eval` of `clara_config.py --shell`; on failure print `⚠`, `---` and the error, with no actions; verify with `bash -n clara-menu.sh`, and by running it with a temp `XDG_CONFIG_HOME`: a valid config gives the normal idle menu with the config's `SUMMARY` marked "— default", an invalid one gives `⚠` and the message.
 - [x] 4.2 Update ARCHITECTURE §4.4.1 for how the menu reads the config and its error state; verify against the script.
-- [ ] 4.3 Manual menu check (left for the owner):
+- [x] 4.3 Manual menu check. Done 2026-11-30: the owner started and stopped a recording from the menu with the installed copy, and both tracks were recorded (the microphone grant holds through the new launchd path). The default marker and the `⚠` error state were checked by running the menu script against a temp config (overnight run, and again before install). "Open Calls folder" was not clicked. The planned steps were:
   - With `SUMMARY = "local"` in `config.toml`, open the menu → Start ▸ "Private summary (on this Mac)… — default".
   - "Open Calls folder" → Finder opens `CALLS_DIR` from `config.toml`.
   - Put `KEEP_AUDIO = 1` in `config.toml`, wait 5 s → the menu shows `⚠` and the message about `true` or `false`; fix it → the normal menu returns.
@@ -51,8 +51,8 @@
   - no config at all → defaults apply (`CALLS_DIR` is `~/Calls`, checked with `clara_config.py --shell`, not by running a command that writes there);
   - invalid TOML, an unknown key, `KEEP_AUDIO = 1`, a bash `config` alone → `clara status` prints the spec's message and exits 1, and the bash `config` is unchanged;
   - `CALLS_DIR = "~/…"` → `--shell` prints the home folder.
-- [ ] 6.5 Copy `clara clara-menu.sh record.py transcribe.py clara_config.py` to `~/.local/share/clara/` after writing `~/.config/clara/config.toml`, outside a call — left for the owner (overnight run did not touch the installed copy).
-- [ ] 6.6 End-to-end recording with the installed copy and the CLAUDE.md temp-config recipe (`config.toml` with a temp `CALLS_DIR` and `SUMMARY = "off"`): `clara start --no-summary test`, play a 10 s 1 kHz tone, `clara stop` → a transcript appears in the temp `CALLS_DIR`, and the system output is back on the headset — left for the owner (overnight run did not touch the installed copy).
+- [x] 6.5 Copy `clara clara-menu.sh record.py transcribe.py clara_config.py` to `~/.local/share/clara/` after writing `~/.config/clara/config.toml`, outside a call Done 2026-11-30: install backed up to `~/.local/share/clara-backup-2026-11-30/`, `config.toml` converted from the bash config and validated before the copy, `clara doctor` all ✓.
+- [x] 6.6 End-to-end recording with the installed copy and the CLAUDE.md temp-config recipe (`config.toml` with a temp `CALLS_DIR` and `SUMMARY = "off"`): `clara start --no-summary test`, play a 10 s 1 kHz tone, `clara stop` → a transcript appears in the temp `CALLS_DIR`, and the system output is back on the headset. Done 2026-11-30 as a real recording with the installed copy, started from the menu (see 4.3) rather than the temp-config recipe: transcript written with both tracks.
 
 ## Workflow follow-up
 
