@@ -2,16 +2,6 @@
 
 ## ADDED Requirements
 
-### Requirement: Summary keys and defaults
-
-The system SHALL accept these summary keys with these defaults: `SUMMARY` (`off`), `SUMMARY_CLOUD_PROVIDER` (`claude-cli`), `SUMMARY_CLOUD_MODEL` (`claude-opus-5-5`), `SUMMARY_CLOUD_BASE_URL` (empty), `SUMMARY_CLAUDE_CONFIG_DIR` (empty), `SUMMARY_LOCAL_PROVIDER` (`mlx`), `SUMMARY_LOCAL_MODEL` (`mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit`), `SUMMARY_LOCAL_BASE_URL` (empty).
-
-Verified by: unit, `ConfigFileTest.test_defaults_without_a_file`
-
-#### Scenario: No summary keys set
-- **WHEN** `config.toml` sets none of the summary keys
-- **THEN** `SUMMARY` is `off`, the cloud slot is `claude-cli` with `claude-opus-5-5`, and the local slot is `mlx`
-
 ### Requirement: Provider settings are checked
 
 A provider value outside its slot's list, an `openai-compatible` slot with an empty base URL, or a base URL that is not an `http` or `https` URL SHALL be an invalid config.
@@ -48,16 +38,12 @@ Verified by: unit
 
 ## MODIFIED Requirements
 
-### Requirement: Transcription keys and defaults
+### Requirement: Summary keys and defaults
 
-The system SHALL accept these transcription keys with these defaults: `MODEL` (`mlx-community/whisper-large-v3-mlx`), `LANGS` (`en,pt`), `PROMPT` (empty), `KEEP_AUDIO` (`false`), `DIARIZE` (`true`), `DIARIZATION_MODEL` (`pyannote/speaker-diarization-community-1`). The summary keys are listed in "Summary keys and defaults".
+The system SHALL accept these summary keys with these defaults: `SUMMARY` (`off`), `SUMMARY_CLOUD_PROVIDER` (`claude-cli`), `SUMMARY_CLOUD_MODEL` (`claude-opus-5-5`), `SUMMARY_CLOUD_BASE_URL` (empty), `SUMMARY_CLAUDE_CONFIG_DIR` (empty), `SUMMARY_LOCAL_PROVIDER` (`mlx`), `SUMMARY_LOCAL_MODEL` (`mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit`), `SUMMARY_LOCAL_BASE_URL` (empty).
 
 Verified by: unit, `ConfigFileTest.test_defaults_without_a_file`
 
-#### Scenario: Faster model
-- **WHEN** the config sets `MODEL = "mlx-community/whisper-large-v3-turbo"`
-- **THEN** transcription uses that model
-
-#### Scenario: Another speaker model
-- **WHEN** the config sets `DIARIZATION_MODEL` to another pyannote pipeline
-- **THEN** diarization loads that pipeline, and `clara doctor` checks that it is downloaded
+#### Scenario: No summary keys set
+- **WHEN** `config.toml` sets none of the summary keys
+- **THEN** `SUMMARY` is `off`, the cloud slot is `claude-cli` with `claude-opus-5-5`, and the local slot is `mlx`
