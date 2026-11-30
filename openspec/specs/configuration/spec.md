@@ -110,7 +110,7 @@ Verified by: unit, `ConfigFileTest.test_defaults_without_a_file`
 
 ### Requirement: Transcription keys and defaults
 
-The system SHALL accept these transcription and summary keys with these defaults: `MODEL` (`mlx-community/whisper-large-v3-mlx`), `LANGS` (`en,pt`), `PROMPT` (empty), `KEEP_AUDIO` (`false`), `DIARIZE` (`true`), `DIARIZATION_MODEL` (`pyannote/speaker-diarization-community-1`), `SUMMARY` (`cloud`), `SUMMARY_MODEL` (`claude-opus-5-5`), `SUMMARY_CLAUDE_CONFIG_DIR` (empty), `LOCAL_SUMMARY_MODEL` (`mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit`).
+The system SHALL accept these transcription keys with these defaults: `MODEL` (`mlx-community/whisper-large-v3-mlx`), `LANGS` (`en,pt`), `PROMPT` (empty), `KEEP_AUDIO` (`false`), `DIARIZE` (`true`), `DIARIZATION_MODEL` (`pyannote/speaker-diarization-community-1`).
 
 Verified by: unit, `ConfigFileTest.test_defaults_without_a_file`
 
@@ -145,3 +145,13 @@ Verified by: manual (overnight end-to-end check)
 #### Scenario: Typo with a broken config
 - **WHEN** the config is not valid TOML and the user runs `clara strat`
 - **THEN** the usage is printed and the exit code is 1
+
+### Requirement: Summary keys and defaults
+
+The system SHALL accept these summary keys with these defaults: `SUMMARY` (`cloud`), `SUMMARY_MODEL` (`claude-opus-5-5`), `SUMMARY_CLAUDE_CONFIG_DIR` (empty), `LOCAL_SUMMARY_MODEL` (`mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit`).
+
+Verified by: unit, `ConfigFileTest.test_defaults_without_a_file`
+
+#### Scenario: No summary keys set
+- **WHEN** `config.toml` sets none of the summary keys
+- **THEN** `SUMMARY` is `cloud`, cloud summaries use `claude-opus-5-5` through the `claude` CLI's default account, and private summaries use the Qwen3 MLX model
