@@ -5,7 +5,7 @@ context: |
   Transcripts and audio are private: never put real call content in specs, changes or examples.
   Never read transcripts, logs or call audio content into the agent's context either; refer to real sessions only by opaque labels (S1, S2...), with the label -> folder mapping in ~/.config/clara/eval/<change-name>.txt, because folder names contain people's names.
   Speech is English and European Portuguese, often switching mid-call.
-  The repo is not what runs: install.sh copies clara, clara-menu.sh, record.py, transcribe.py and clara_config.py to ~/.local/share/clara.
+  The repo is not what runs: install.sh copies clara, clara-menu.sh, record.py, transcribe.py, clara_config.py and clara_status.py to ~/.local/share/clara.
   The config is ${XDG_CONFIG_HOME:-~/.config}/clara/config.toml (TOML, flat upper-case keys); every key and default is defined once, in clara_config.py.
   Specs describe observable behaviour; ARCHITECTURE.md keeps the how and why.
 
@@ -41,5 +41,5 @@ operations:
       - "Copy into ~/.local/share/clara/ only after the unit tests pass and not during a call, and say when you did."
   archive:
     guidance:
-      - "Before archiving, run openspec validate --all --strict and diff -q clara, clara-menu.sh, record.py, transcribe.py and clara_config.py against ~/.local/share/clara/. Report any differences instead of quietly copying."
+      - "Before archiving, run openspec validate --all --strict and diff -q clara, clara-menu.sh, record.py, transcribe.py, clara_config.py and clara_status.py against ~/.local/share/clara/. Report any differences instead of quietly copying."
       - "Add or update the change's row in docs/initiatives/README.md, linking to the artifact that holds its findings under openspec/changes/archive/: design.md (spec-driven), investigation.md (bugfix) or results.md (tuning)."

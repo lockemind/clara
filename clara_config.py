@@ -129,17 +129,28 @@ def template() -> str:
     return "\n".join(lines) + "\n"
 
 
+def error_json(message: str) -> str:
+    """The `--json` error object (ARCHITECTURE §4.4.2): the same message the text output prints."""
+    return json.dumps({"schema": 1, "error": message}, ensure_ascii=False)
+
+
 def main(argv: list[str]) -> int:
     if argv == ["--template"]:
         sys.stdout.write(template())
         return 0
-    if argv != ["--shell"]:
-        print("usage: clara_config.py --shell | --template", file=sys.stderr)
+    if len(argv) == 2 and argv[0] == "--error":  # clara's --json errors, so bash never quotes JSON
+        print(error_json(argv[1]))
+        return 1
+    if argv not in (["--shell"], ["--shell", "--json"]):
+        print("usage: clara_config.py --shell [--json] | --template | --error MESSAGE", file=sys.stderr)
         return 2
     try:
         values = load()
     except ConfigError as exc:
-        print(f"clara: {exc}", file=sys.stderr)
+        if argv[-1] == "--json":
+            print(error_json(str(exc)))
+        else:
+            print(f"clara: {exc}", file=sys.stderr)
         return 1
     sys.stdout.write(shell(values))
     return 0

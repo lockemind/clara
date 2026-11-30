@@ -93,4 +93,13 @@ Install after `toml-config` is installed and checked. This change needs `clara_c
 
 ## Findings & wrong turns
 
-_Filled in during apply._
+- **The lock file was emptied by every run that tried it.** `transcribe.py` opened `.raw/.lock` with `"w"` before taking the lock, which truncates the file. Harmless while it was empty; with the holder's pid in it, a second run that backed off would have wiped that pid and `transcribing` would read `false` during a run. It now opens with `"a"` and truncates only once it holds the lock (`take_processing_lock`), with a test for a run that backs off.
+- **"Running" follows `clara`'s `kill -0`, not the transcriber's rule.** For a pid it may not signal, `kill -0` fails (not running), while `recording_in_progress()` in `transcribe.py` treats that as running. The status text has to match what `clara` printed, so `clara_status.py` follows `kill -0`. Both only ever see the user's own processes, so the cases never differ in practice; noted because there are now three copies of the rule (bash, transcriber, status).
+- **`clara status` used to ignore extra arguments.** `clara status foo` printed the status; now any argument other than `--json` is "unknown option" and exit 1. The menu calls it without arguments.
+- **`call` is `null`, not missing,** when CALL names no transcript, following decision 6 (absent values are `null`). The spec said "plus `call` once CALL names a transcript"; a `null` keeps every key present.
+- **The error object's message drops the `clara: ` prefix** the text output puts on stderr: the prefix says which program spoke, which the JSON doesn't need.
+- **`clara summarize --json` with no CALL** prints an error object instead of the usage text, so a `--json` caller always gets JSON. Not in the spec; the text form still prints the usage.
+- **`clara status` no longer creates `.raw`.** The old path went through `load_config`, which runs `mkdir -p "$RAW_DIR"`. Skipping it is what makes "Reading status changes nothing" hold.
+- **Not in this change's specs:** the installation spec's "Installed copy is what runs" lists the files `install.sh` copies, and `clara_status.py` is now one of them. The requirement isn't contradicted (it names files that are still copied), but it no longer lists them all. Follow-up for the next change that touches installation (`summary-providers` already modifies that spec).
+- The JSON tests for summarize subclass the existing `SummarizeCallTest`, so its 15 tests run a second time with the same results. Cheap, and left as is.
+- Cost: `clara status` is one stdlib Python start; the whole status suite (48 tests, most spawning `clara`) runs in about 2 s.

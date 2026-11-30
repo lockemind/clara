@@ -16,7 +16,7 @@ brew list --cask blackhole-2ch >/dev/null 2>&1 || brew install --cask blackhole-
 
 echo "→ App files"
 mkdir -p "$APP_DIR" "$BIN_DIR" "$CONF_DIR"
-cp "$HERE/transcribe.py" "$HERE/record.py" "$HERE/clara_config.py" "$HERE/clara" "$HERE/clara-menu.sh" "$APP_DIR/"
+cp "$HERE/transcribe.py" "$HERE/record.py" "$HERE/clara_config.py" "$HERE/clara_status.py" "$HERE/clara" "$HERE/clara-menu.sh" "$APP_DIR/"
 chmod +x "$APP_DIR/clara" "$APP_DIR/clara-menu.sh"
 ln -sf "$APP_DIR/clara" "$BIN_DIR/clara"
 

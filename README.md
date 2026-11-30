@@ -38,7 +38,7 @@ The first recording triggers a macOS microphone permission prompt for whichever 
 ```bash
 clara start "Client sync"   # begin recording
 clara stop                  # stop; transcription runs in the background, notification when done
-clara status                # recording? anything pending?
+clara status                # recording? anything pending? (--json for scripts)
 clara process               # run/retry transcription in the foreground
 clara import FILE_OR_FOLDER # transcribe recordings made elsewhere (see below)
 clara summarize CALL        # write a call's summary (--overwrite to replace one)
@@ -60,6 +60,10 @@ brew install --cask swiftbar   # without admin rights: add --appdir ~/Applicatio
 The menu starts the recorder through launchd rather than as a child of SwiftBar, which can't get microphone access: started from SwiftBar, both tracks record as silence.
 
 To start and stop from a hotkey instead, bind `clara start` and `clara stop` to **Raycast** script commands or a **Shortcuts** "Run Shell Script" action.
+
+### Scripting
+
+`clara status --json` prints the same status as one JSON object: the state, the current session, warnings with stable codes, the transcription queue, and the calls folder. The fields and the rule for changing them are in [ARCHITECTURE.md §4.4.2](ARCHITECTURE.md). The plain text output is meant for people and may be reworded.
 
 ### Importing recordings
 

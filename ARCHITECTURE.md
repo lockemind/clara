@@ -30,6 +30,7 @@ clara/
 ├── clara-menu.sh   # SwiftBar plugin: recording state in the menu bar, Start… dialog, Stop
 ├── transcribe.py   # Python: VAD → per-chunk language detection → Whisper → merge → Markdown
 ├── clara_config.py # every config key and default; reads config.toml for clara, the menu and transcribe.py
+├── clara_status.py # `clara status`: one status object, printed as text or JSON (4.4.2)
 ├── install.sh      # Homebrew deps, venv, starter config.toml, model warm-up, symlink into ~/.local/bin
 ├── requirements.txt # pinned Python dependencies, installed into the venv
 ├── tests/          # unit tests for the pure logic in transcribe.py (unittest, no audio or model)
@@ -54,7 +55,7 @@ Runtime dependencies:
 Installed layout:
 
 ```
-~/.local/share/clara/              # app: clara, clara-menu.sh, record.py, transcribe.py, clara_config.py, venv/
+~/.local/share/clara/              # app: clara, clara-menu.sh, record.py, transcribe.py, clara_config.py, clara_status.py, venv/
 ~/.local/bin/clara                 # symlink → app/clara
 ~/.config/clara/config.toml        # config (TOML), see §6
 ~/.config/clara/voices.json        # known voices
@@ -112,7 +113,7 @@ Assumption: you wear **headphones**. With speakers, the other side bleeds into t
 ```
 ~/Calls/.raw/
 ├── .current                         # path of the session being recorded (exists only while recording)
-├── .lock                            # flock held by the running transcriber
+├── .lock                            # flock held by the running transcriber, holding its pid
 ├── process.log
 ├── imported.tsv                     # imported files: sha256 <TAB> session <TAB> original path (append-only)
 └── 2026-10-12_1540_client-sync/
@@ -150,7 +151,7 @@ Folder naming: `YYYY-MM-DD_HHMM_<slug>`. The slug is the lowercase title with no
 |---|---|
 | `clara start [title]` | Recovers an orphaned session, creates the session folder, switches output, starts the recorder, verifies it's still alive after 1.5 s (otherwise prints the recorder log, rolls back and exits non-zero), notifies, and starts the silence check (4.5). `--private`, `--cloud` and `--no-summary` (anywhere in the arguments) set the summary mode for this call (5.9) |
 | `clara stop` | Stops the recorder, restores output, writes `ended` and `done`, clears `.current`, starts the background transcriber |
-| `clara status` | Shows the current recording, its elapsed time and whether any call audio has been captured, plus the number of pending and failed sessions |
+| `clara status [--json]` | Shows the current recording, its elapsed time and whether any call audio has been captured, plus the number of pending and failed sessions. Built by `clara_status.py`; `--json` prints the same status as one JSON object (4.4.2) |
 | `clara process` | Runs the transcriber in the foreground, including sessions that background runs gave up on |
 | `clara import PATH…` | Imports audio files and folders as sessions (`transcribe.py --import`), prints one line per file and `Imported N, skipped M`, notifies that line, and exits 1 if any file failed. It starts the background transcriber only when no call is recording; otherwise the run started by `clara stop` picks the imports up. Takes `--private`, `--cloud` and `--no-summary` like `clara start` |
 | `clara name CALL WHO NAME` | Renames a speaker in a transcript and saves their voice (5.4) |
@@ -159,7 +160,7 @@ Folder naming: `YYYY-MM-DD_HHMM_<slug>`. The slug is the lowercase title with no
 | `clara devices` | Lists avfoundation audio devices, to find exact names for the config |
 | `clara doctor` | Checks ffmpeg, the capture and mic devices, the Multi-Output Device, the installed transcriber, the Whisper model, the speaker model named by `DIARIZATION_MODEL` (when `DIARIZE` is on) and the summary prerequisites. Exits non-zero if anything is missing |
 
-Every command except the usage first reads the config (§6). A config error stops it with the message and exit 1 before anything else happens, so a bad config never half-starts a recording.
+Every command except the usage first reads the config (§6). A config error stops it with the message and exit 1 before anything else happens, so a bad config never half-starts a recording. `clara status` skips the bash step and lets `clara_status.py` read the config, so the menu pays for one Python start every 5 s, not two.
 
 ### 4.4.1 Menu bar (`clara-menu.sh`)
 
@@ -172,6 +173,39 @@ A SwiftBar plugin, linked into SwiftBar's plugin folder as `clara.5s.sh` by `ins
 - **Summarize a call** is shown in every state, a submenu with **Cloud summary (Claude)…** and **Private summary (on this Mac)…**. Each opens `choose file of type {"net.daringfireball.markdown", "public.plain-text"}` in `CALLS_DIR` and runs `clara summarize <file> --cloud|--private --background` directly (no launchd: no mic, and a private summary just waits on the summary lock). The plugin holds no rules of its own: it maps the exit status to a dialog and re-runs with the flag the dialog adds, keeping earlier ones. Exit 4 → "<call> already has a summary. Replace it?" (Cancel default; Replace adds `--overwrite`). Exit 3 → the CLI's first output line, which says why, plus "Send it to Claude anyway?" (Cancel default; Send anyway adds `--allow-cloud`). The overwrite check comes first, so a private call with a summary picked for a cloud summary gets both dialogs in turn. Any other non-zero status shows the output in an alert, e.g. when a `.summary.md` is picked (the picker can't tell those apart).
 - SwiftBar gives plugins a bare `PATH`, so the script sets one with Homebrew's and `~/.local/bin`.
 - **Config.** `CALLS_DIR` and `SUMMARY` come from `clara_config.py --shell`, like in `clara`, so the menu has no defaults of its own. If the config is broken, the menu shows `⚠` with the error and no actions: each would fail with the same message. It runs `clara` from the app folder (`CLARA_APP_DIR`, default `~/.local/share/clara`, which `~/.local/bin/clara` links to), so a test app folder is used end to end; the launchd job gets `CLARA_APP_DIR` and `XDG_CONFIG_HOME` too.
+
+### 4.4.2 JSON output
+
+`clara status --json` prints exactly one JSON object and a newline on standard output, for the native menu app and for scripts. The text output is rendered from the same object, so the two cannot disagree. The SwiftBar plugin still parses the text.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema` | integer | `1`. See the versioning rule below |
+| `state` | string | `idle`, `recording`, or `interrupted` (`.current` names a session whose recorder is not running) |
+| `session` | object or `null` | `null` when idle. Otherwise `name` (session folder), `title`, `summary` (the mode), `started` (ISO 8601 with UTC offset) and `elapsed_seconds` (whole seconds while recording, `null` when interrupted). A file missing from the session gives `null` |
+| `warnings` | array | While recording, one `{code, message}` per track holding only digital silence: `no_call_audio` (`others.wav`), `mic_silent` (`me.wav`). Empty otherwise |
+| `pending` | integer | Sessions with a `done` marker, as the text counts them |
+| `failed` | integer | Sessions with a `failed` marker |
+| `transcribing` | boolean | `true` while the pid in `.raw/.lock` is alive (5.1) |
+| `config` | object | `calls_dir` (absolute) and `summary` (the configured `SUMMARY`), so a menu needs no other way to read the config |
+
+When the command can't run (an invalid config, an unknown option), the object is `{"schema": 1, "error": "<message>"}` with the text output's message minus its `clara: ` prefix, and the exit status is 1. With no venv at all ("Clara is not installed"), there is nothing to build JSON with: the message goes to standard error and standard output is empty.
+
+**Versioning.** Every object carries `"schema": 1`. Within a version, fields may be added; no field is renamed, removed, or changes type or meaning, and no `state`, `outcome` or warning `code` value is renamed or removed. Breaking any of that raises the version. Consumers should key on `state`, `outcome`, `code` and `recorded_mode`; `message` and `reason` are display text and may be reworded.
+
+Reading status never creates, changes or deletes a file and never starts a process: no `mkdir`, no lock probe.
+
+`clara summarize CALL … --json` prints one object with `schema`, `outcome`, `mode` and `call` (the transcript name, or `null` when CALL names no transcript), plus the fields of its outcome. The exit status is the same as without `--json`. Progress lines ("Summarizing …") go to standard error.
+
+| `outcome` | Exit | Extra fields | When |
+|---|---|---|---|
+| `written` | 0 | `summary`: the summary file's path | Written in the foreground |
+| `started` | 0 | | `--background` passed every check; a notification follows |
+| `exists` | 4 | | A summary exists and `--overwrite` wasn't given (also when one appeared while waiting for the summary lock) |
+| `consent_needed` | 3 | `reason`: the sentence the text prints first; `recorded_mode`: `local`, `off` or `null` | A cloud summary of a call not recorded `cloud`, without `--allow-cloud`. Nothing was sent |
+| `error` | 1 | `message` | CALL is a summary file, outside `CALLS_DIR` or missing, or the model failed (no traceback) |
+
+A config error or an unknown option gives the error object above instead.
 
 ### 4.5 Silence check
 
@@ -195,7 +229,7 @@ The call-track check can't tell wrong routing from a call where nobody has made 
 - `--name CALL WHO NAME` and `--voices`: behind `clara name` and `clara voices` (5.4).
 - `--import [--summary MODE] PATH…`: behind `clara import`. A folder gives its non-hidden files with an audio extension, not recursively. Each file is probed with `ffprobe` (no audio stream: reported as not audio), hashed (SHA-256, checked against `imported.tsv`) and copied as `mixed.<ext>` into a new session (4.3). The start time is the `YYMMDD_HHMMSS` or `YYYYMMDD_HHMMSS` stamp in the file name (local time), otherwise the embedded `creation_time` minus the duration, otherwise the modified time minus the duration: both mark the *end* of a phone recording. The stamp wins because one phone file's metadata was found to disagree with its name. The session name follows `clara start`'s slug and `-2` rules.
 
-**Concurrency:** a non-blocking `flock` on `~/Calls/.raw/.lock`. If another run holds it, the new run exits immediately, because the active run will pick up the new session thanks to the loop.
+**Concurrency:** a non-blocking `flock` on `~/Calls/.raw/.lock`. If another run holds it, the new run exits immediately, because the active run will pick up the new session thanks to the loop. The holder writes its pid into the file once it has the lock, which is how `clara status` reports `transcribing` without touching the lock. The file is opened without truncating, so a run that backs off leaves the holder's pid in place. A status probe that took the lock itself, even briefly, could make a starting run back off and strand a session until the next `clara stop`.
 
 **Recording gate:** before each session the run checks whether a call is being recorded (`.current` names a session whose `record.pid` is alive, the same rule as `is_running` in `clara`) and, if so, returns without starting it. A session already being transcribed finishes. The run `clara stop` starts loops over everything pending, so it transcribes the call and whatever was left. This keeps a batch of long imports from competing with a live call for the GPU. The check isn't locked against a call starting right after it, so at most one session overlaps a call.
 
@@ -321,7 +355,7 @@ After the transcript is written and the session cleaned up, `summarize()` writes
 - **local:** `mlx_lm` with `LOCAL_SUMMARY_MODEL`, loaded only when needed. The summary file then starts with a warning to check it against the transcript.
 - **Separate file:** the transcript is never edited by this step. The header names the model that wrote it, and the file is written atomically. `clara name` reminds you to re-run it with `--overwrite`, because a summary written before naming says "Speaker N".
 - **Front matter is not sent.** `summarize()` sends `SUMMARY_PROMPT` plus the transcript without its front matter (5.7), and takes the title from the `# <title>` line.
-- **On demand (`clara summarize`)** checks before anything runs. It accepts only transcripts in `CALLS_DIR` (not `*.summary.md`, which used to be summarised into `*.summary.summary.md`). An existing summary is kept unless `--overwrite` is given (exit 4): a summary may already have been read or shared, and a re-run, especially a local one, isn't necessarily better. Then, for a cloud summary, the **recorded mode** is looked up: the front matter, else `.raw/<stem>/summary`, else unknown. The stem is matched exactly, because a `-2` suffix may be part of a real title. Unless it is `cloud`, the transcript is sent only with `--allow-cloud` or a `y` in a terminal; otherwise it prints why ("recorded as private", "with no summary", or "Clara doesn't know how this call was recorded") and exits 3. A local summary is never checked. The exit codes (1 error, 3 consent, 4 overwrite) let the menu map each to its own dialog.
+- **On demand (`clara summarize`)** checks before anything runs. It accepts only transcripts in `CALLS_DIR` (not `*.summary.md`, which used to be summarised into `*.summary.summary.md`). An existing summary is kept unless `--overwrite` is given (exit 4): a summary may already have been read or shared, and a re-run, especially a local one, isn't necessarily better. Then, for a cloud summary, the **recorded mode** is looked up: the front matter, else `.raw/<stem>/summary`, else unknown. The stem is matched exactly, because a `-2` suffix may be part of a real title. Unless it is `cloud`, the transcript is sent only with `--allow-cloud` or a `y` in a terminal; otherwise it prints why ("recorded as private", "with no summary", or "Clara doesn't know how this call was recorded") and exits 3. A local summary is never checked. The exit codes (1 error, 3 consent, 4 overwrite) let the menu map each to its own dialog. `summarize_call` decides one outcome and prints it either as these sentences or, with `--json`, as one JSON object (4.4.2); with `--json` it never asks the `[y/N]` question, even in a terminal, and a missing consent comes back as `consent_needed`.
 - **`--background`** does all of that synchronously, then re-launches `transcribe.py --summarize <stem> <mode> --allow-cloud --detached [--overwrite]` with `start_new_session`, output appended to `process.log`, and returns 0. The child notifies "Summary written: <title>" or "Summary failed: <title> (see process.log)". Checking before forking means a refusal reaches the menu at once.
 - **One at a time.** `summarize()` holds a blocking `flock` on `.raw/.summary.lock` around the model call, for on-demand and automatic summaries alike, so two local models are never loaded together. A run that has to wait logs "Waiting for another summary to finish". flock isn't FIFO, but only overlap matters. After taking the lock, a run without `--overwrite` checks again for a summary: two queued runs of the same call both pass the up-front check, so the second would otherwise replace the first. It then writes nothing and notifies "Summary already exists: <title>".
 - **Failure** is logged and notified (`clara summarize` retries). It never fails the session.

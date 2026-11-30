@@ -4,13 +4,13 @@
 #
 #   clara start ["title"]   start recording; add --private (local summary), --cloud or --no-summary
 #   clara stop              stop recording, transcribe in the background
-#   clara status            show what's recording / waiting
+#   clara status            show what's recording / waiting; --json for scripts and the menu
 #   clara process           transcribe anything pending, in the foreground
 #   clara import PATH…      transcribe audio files or folders (e.g. phone recordings); flags as on start
 #   clara name CALL WHO NAME  name a speaker (WHO: e.g. "Speaker 2"); known by voice next time
 #   clara voices            list the voices Clara knows
 #   clara summarize CALL    write a call's summary; add --private (local model) or --cloud,
-#                           --overwrite to replace one, --allow-cloud, --background
+#                           --overwrite to replace one, --allow-cloud, --background, --json
 #   clara devices           list audio input devices
 #   clara doctor            check the setup (tools, audio devices, model)
 set -euo pipefail
@@ -19,6 +19,8 @@ APP_DIR="${CLARA_APP_DIR:-$HOME/.local/share/clara}"
 PY="$APP_DIR/venv/bin/python"
 
 die()    { echo "clara: $*" >&2; exit 1; }
+# With --json, an error is one JSON object on stdout, built by clara_config.py (ARCHITECTURE §4.4.2).
+fail()   { [[ "$JSON" == 1 && -x "$PY" ]] || die "$@"; "$PY" "$APP_DIR/clara_config.py" --error "$*"; exit 1; }
 notify() { osascript -e "display notification \"$1\" with title \"Clara\"" >/dev/null 2>&1 || true; }
 
 current_session() { [[ -f "$STATE" ]] && [[ -d "$(cat "$STATE")" ]] && cat "$STATE"; }
@@ -137,26 +139,6 @@ cmd_stop() {
   start_processing
 }
 
-cmd_status() {
-  local session
-  if session=$(current_session) && is_running "$session"; then
-    local secs=$(( $(date +%s) - $(cat "$session/started") ))
-    printf '● Recording %s (%dm%02ds)\n' "$(basename "$session")" $((secs/60)) $((secs%60))
-    if track_silent "$session" others.wav; then echo "  no call audio captured so far — is the output set to '$CALL_OUTPUT'?"; fi
-    if track_silent "$session" me.wav; then echo "  your mic is recording silence — check the input device and microphone permission"; fi
-  elif [[ -n "${session:-}" ]]; then
-    echo "The last recording ended unexpectedly — run: clara stop  (to transcribe what was captured)"
-  else
-    echo "Not recording."
-  fi
-  local pending failed
-  pending=$(find "$RAW_DIR" -mindepth 2 -maxdepth 2 -name done 2>/dev/null | wc -l | tr -d ' ')
-  failed=$(find "$RAW_DIR" -mindepth 2 -maxdepth 2 -name failed 2>/dev/null | wc -l | tr -d ' ')
-  [[ "$pending" != 0 ]] && echo "$pending recording(s) waiting for / in transcription (log: $RAW_DIR/process.log)"
-  [[ "$failed" != 0 ]] && echo "$failed recording(s) failed to transcribe — retry with: clara process"
-  return 0
-}
-
 cmd_process() {
   HF_HUB_OFFLINE=1 caffeinate -i "$PY" "$APP_DIR/transcribe.py" --pending --retry-failed
 }
@@ -204,17 +186,19 @@ cmd_summarize() {
     case "$a" in
       --private) mode=local ;;
       --cloud)   mode=cloud ;;
-      --allow-cloud|--overwrite|--background) flags+=("$a") ;;   # checked in transcribe.py
-      --*)       die "unknown option: $a" ;;
+      --allow-cloud|--overwrite|--background|--json) flags+=("$a") ;;   # checked in transcribe.py
+      --*)       fail "unknown option: $a" ;;
       *)         call="$a" ;;
     esac
   done
+  [[ -n "$call" || "$JSON" != 1 ]] || fail "no call given: clara summarize CALL [--private|--cloud] [--overwrite] [--allow-cloud] [--background] [--json]"
   [[ -n "$call" ]] || { cat <<'EOF'
-Usage: clara summarize CALL [--private|--cloud] [--overwrite] [--allow-cloud] [--background]
+Usage: clara summarize CALL [--private|--cloud] [--overwrite] [--allow-cloud] [--background] [--json]
   CALL           the transcript name, e.g. 2026-10-22_1432_standup
   --overwrite    replace an existing summary (otherwise exit 4)
   --allow-cloud  send a call recorded as private or with no summary to Claude (otherwise asks, or exit 3)
   --background   check now, write the summary in the background and notify
+  --json         print one JSON outcome instead of sentences, and never ask a question
 EOF
     exit 1; }
   HF_HUB_OFFLINE=1 "$PY" "$APP_DIR/transcribe.py" --summarize "$call" "$mode" ${flags[@]+"${flags[@]}"}
@@ -284,24 +268,50 @@ cmd_doctor() {
 
 # Settings come from config.toml through clara_config.py, the one table of keys and defaults
 # (ARCHITECTURE §6). Read for known commands only, so the usage still prints with a broken config.
+need_app() {
+  [[ -x "$PY" && -f "$APP_DIR/clara_config.py" ]] || die "Clara is not installed in $APP_DIR — run ./install.sh"
+}
+
 load_config() {
   local cfg
-  [[ -x "$PY" && -f "$APP_DIR/clara_config.py" ]] || die "Clara is not installed in $APP_DIR — run ./install.sh"
-  cfg=$("$PY" "$APP_DIR/clara_config.py" --shell) || exit 1   # it has printed why
+  need_app
+  # It has printed why: on stderr, or with --json as the error object, which we pass on.
+  if [[ "$JSON" == 1 ]]; then
+    cfg=$("$PY" "$APP_DIR/clara_config.py" --shell --json) || { printf '%s\n' "$cfg"; exit 1; }
+  else
+    cfg=$("$PY" "$APP_DIR/clara_config.py" --shell) || exit 1
+  fi
   eval "$cfg"
   RAW_DIR="$CALLS_DIR/.raw"
   STATE="$RAW_DIR/.current"
   mkdir -p "$RAW_DIR"
 }
 
+# The status is built in clara_status.py, which reads the config itself: one Python start every
+# 5 s from the menu, and a config error that --json can report (ARCHITECTURE §4.4.2).
+cmd_status() {
+  need_app
+  [[ -f "$APP_DIR/clara_status.py" ]] || die "Clara is not installed in $APP_DIR — run ./install.sh"
+  local a
+  for a in "$@"; do [[ "$a" == --json ]] || fail "unknown option: $a"; done
+  exec "$PY" "$APP_DIR/clara_status.py" "$@"
+}
+
+JSON=0
+for a in "${@:2}"; do [[ "$a" == --json ]] && JSON=1; done
 case "${1:-}" in
-  start|stop|status|process|import|name|voices|summarize|devices|doctor) load_config ;;
+  status|summarize) ;;
+  *) JSON=0 ;;   # only these two speak JSON
+esac
+
+case "${1:-}" in
+  start|stop|process|import|name|voices|summarize|devices|doctor) load_config ;;
 esac
 
 case "${1:-}" in
   start)   shift; cmd_start "$@" ;;
   stop)    cmd_stop ;;
-  status)  cmd_status ;;
+  status)  shift; cmd_status "$@" ;;
   process) cmd_process ;;
   import)  shift; cmd_import "$@" ;;
   name)    shift; cmd_name "$@" ;;

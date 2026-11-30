@@ -713,50 +713,67 @@ CONSENT_REASONS = {
 }
 
 
-def resolve_call(call: str) -> Path | None:
-    """The transcript CALL names (a bare name or a path in CALLS_DIR), or None after saying why."""
+def resolve_call(call: str) -> tuple[Path | None, str | None]:
+    """(the transcript CALL names, None), or (None, why not): a bare name or a path in CALLS_DIR."""
     name = Path(call).name.removesuffix(".md")
     if name.endswith(".summary"):
-        print(f"{name}.md is a summary: pick the transcript ({name.removesuffix('.summary')}.md).")
-        return None
+        return None, f"{name}.md is a summary: pick the transcript ({name.removesuffix('.summary')}.md)."
     if "/" in call and Path(call).expanduser().resolve().parent != CALLS_DIR.resolve():
-        print(f"Only transcripts in {CALLS_DIR} can be summarised.")
-        return None
+        return None, f"Only transcripts in {CALLS_DIR} can be summarised."
     transcript = CALLS_DIR / f"{name}.md"
     if not transcript.exists():
-        print(f"No transcript {transcript}")
-        return None
-    return transcript
+        return None, f"No transcript {transcript}"
+    return transcript, None
 
 
-def cloud_consent(transcript: Path) -> bool:
-    """True if a cloud summary may be sent: the call was recorded cloud, or the user says yes."""
+def cloud_consent(transcript: Path, ask: bool = True) -> tuple[bool, str | None]:
+    """(True, None) if a cloud summary may be sent: the call was recorded cloud, or the user says
+    yes when `ask` and there is a terminal. Otherwise (False, the recorded mode)."""
     recorded = recorded_mode(transcript)
     if recorded == "cloud":
-        return True
-    question = f"{CONSENT_REASONS[recorded]} Send it to Claude anyway?"
-    if sys.stdin.isatty():
-        if input(f"{question} [y/N] ").strip().lower() in ("y", "yes"):
-            return True
-        print("Nothing was sent.")
-        return False
-    print(question)
-    print("Nothing was sent. To send it, add --allow-cloud.")
-    return False
+        return True, None
+    if ask and sys.stdin.isatty():
+        if input(f"{CONSENT_REASONS[recorded]} Send it to Claude anyway? [y/N] ").strip().lower() in ("y", "yes"):
+            return True, None
+    return False, recorded
 
 
 def summarize_call(call: str, mode: str, allow_cloud: bool = False, overwrite: bool = False,
-                   background: bool = False, detached: bool = False) -> int:
-    """`clara summarize`. Exit 1: not a transcript; 4: a summary exists; 3: no consent to send it.
-    Every check runs before `background` hands the work to a detached copy of this script."""
-    transcript = resolve_call(call)
+                   background: bool = False, detached: bool = False, as_json: bool = False) -> int:
+    """`clara summarize`. Exit 1: not a transcript, or (with --json) the model failed; 4: a summary
+    exists; 3: no consent to send it. Every check runs before `background` hands the work to a
+    detached copy of this script. The result is one outcome (ARCHITECTURE §4.4.2), printed as
+    today's sentences, or with `as_json` as one JSON object with progress on stderr."""
+    result = {"schema": 1, "outcome": None, "mode": mode, "call": None}
+
+    def finish(rc: int, outcome: str, *lines: str, **fields) -> int:
+        result.update(outcome=outcome, **fields)
+        if as_json:
+            print(json.dumps(result, ensure_ascii=False))
+        else:
+            for line in lines:
+                (log if detached else print)(line)
+        return rc
+
+    def progress(line: str) -> None:
+        if detached:
+            log(line)
+        else:
+            print(line, file=sys.stderr) if as_json else print(line)
+
+    transcript, why = resolve_call(call)
     if not transcript:
-        return 1
+        return finish(1, "error", why, message=why)
+    result["call"] = transcript.stem
     if not overwrite and summary_path(transcript).exists():
-        print(f"{transcript.stem} already has a summary. To replace it, add --overwrite.")
-        return 4
-    if mode == "cloud" and not allow_cloud and not cloud_consent(transcript):
-        return 3
+        return finish(4, "exists", f"{transcript.stem} already has a summary. To replace it, add --overwrite.")
+    if mode == "cloud" and not allow_cloud:
+        ok, recorded = cloud_consent(transcript, ask=not as_json)
+        if not ok:
+            reason = CONSENT_REASONS[recorded]
+            lines = (("Nothing was sent.",) if sys.stdin.isatty() else
+                     (f"{reason} Send it to Claude anyway?", "Nothing was sent. To send it, add --allow-cloud."))
+            return finish(3, "consent_needed", *lines, reason=reason, recorded_mode=recorded)
     if background:
         RAW_DIR.mkdir(parents=True, exist_ok=True)
         args = [sys.executable, str(Path(__file__).resolve()), "--summarize", transcript.stem, mode,
@@ -764,28 +781,28 @@ def summarize_call(call: str, mode: str, allow_cloud: bool = False, overwrite: b
         with open(RAW_DIR / "process.log", "a") as logf:
             subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT,
                              start_new_session=True)
-        print(f"Summarizing {transcript.name} ({mode}) in the background; a notification will say when it's done.")
-        return 0
+        return finish(0, "started", f"Summarizing {transcript.name} ({mode}) in the background; "
+                                    "a notification will say when it's done.")
 
     title = transcript_title(transcript.read_text(), transcript.stem)
-    (log if detached else print)(f"Summarizing {transcript.name} ({mode})…")
+    progress(f"Summarizing {transcript.name} ({mode})…")
     try:
         out = summarize(transcript, mode, overwrite)
     except Exception as exc:
-        if not detached:
+        if detached:
+            log(f"  summary failed: {exc!r}")
+            notify(f"Summary failed: {title} (see process.log)")
+            return 1
+        if not as_json:
             raise
-        log(f"  summary failed: {exc!r}")
-        notify(f"Summary failed: {title} (see process.log)")
-        return 1
+        return finish(1, "error", message=f"summary failed: {exc}" if str(exc) else f"summary failed: {exc!r}")
     if out is None:  # another run wrote it while this one waited for the lock
-        (log if detached else print)(f"{transcript.stem} already has a summary; left unchanged.")
         if detached:
             notify(f"Summary already exists: {title}")
-        return 4
-    (log if detached else print)(f"Wrote {out}")
+        return finish(4, "exists", f"{transcript.stem} already has a summary; left unchanged.")
     if detached:
         notify(f"Summary written: {title}")
-    return 0
+    return finish(0, "written", f"Wrote {out}", summary=str(out))
 
 
 def import_start_time(path: Path, duration: float, creation_time: str | None, mtime: float) -> int:
@@ -986,6 +1003,8 @@ def main() -> int:
     ap.add_argument("--background", action="store_true",
                     help="with --summarize, check now, then write the summary in a detached process")
     ap.add_argument("--detached", action="store_true", help=argparse.SUPPRESS)  # the --background child
+    ap.add_argument("--json", action="store_true",
+                    help="with --summarize, print one JSON outcome and never ask a question")
     ap.add_argument("--import", dest="import_", action="store_true",
                     help="turn the audio files or folders given as PATHs into pending sessions (copied)")
     ap.add_argument("--summary", choices=("cloud", "local", "off"), default=SUMMARY,
@@ -999,7 +1018,7 @@ def main() -> int:
         return name_speaker(*args.name)
     if args.summarize:
         return summarize_call(*args.summarize, allow_cloud=args.allow_cloud, overwrite=args.overwrite,
-                              background=args.background, detached=args.detached)
+                              background=args.background, detached=args.detached, as_json=args.json)
     if args.voices:
         return list_voices()
 
@@ -1017,15 +1036,29 @@ def main() -> int:
         print("Models ready.")
         return 0
 
-    RAW_DIR.mkdir(parents=True, exist_ok=True)
-    lock = open(RAW_DIR / ".lock", "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+    lock = take_processing_lock()
+    if lock is None:
         log("Another transcription run is active; it will pick this up.")
         return 0
 
     return process_all(args.sessions, args.retry_failed)
+
+
+def take_processing_lock():
+    """The run's exclusive lock on .raw/.lock, holding this process's pid so `clara status` can
+    tell a run is active (ARCHITECTURE §5.1). Opened without truncating: a run that finds the lock
+    taken must not wipe the holder's pid. None if another run holds it."""
+    RAW_DIR.mkdir(parents=True, exist_ok=True)
+    lock = open(RAW_DIR / ".lock", "a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close()
+        return None
+    lock.truncate(0)
+    lock.write(f"{os.getpid()}\n")
+    lock.flush()
+    return lock
 
 
 def process_all(sessions: list[Path], retry_failed: bool = False) -> int:

@@ -2,6 +2,7 @@
 
 Run with the app's Python:  ~/.local/share/clara/venv/bin/python -m unittest discover tests
 """
+import json
 import os
 import subprocess
 import sys
@@ -360,6 +361,35 @@ class SummarizeTest(unittest.TestCase):
             out = tr.summarize(self.transcript, "local", overwrite=False)
         self.assertIsNone(out)
         self.assertEqual(tr.summary_path(self.transcript).read_text(), "first")
+
+
+class ProcessingLockTest(unittest.TestCase):
+    """The run's lock holds its pid, and a run that finds it taken leaves that pid alone."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        patcher = mock.patch.object(tr, "RAW_DIR", Path(tmp.name) / ".raw")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_holder_writes_its_pid(self):
+        lock = tr.take_processing_lock()
+        self.addCleanup(lock.close)
+        self.assertEqual((tr.RAW_DIR / ".lock").read_text(), f"{os.getpid()}\n")
+
+    def test_a_second_run_backs_off_without_wiping_the_pid(self):
+        lock = tr.take_processing_lock()
+        self.addCleanup(lock.close)
+        self.assertIsNone(tr.take_processing_lock())
+        self.assertEqual((tr.RAW_DIR / ".lock").read_text(), f"{os.getpid()}\n")
+
+    def test_a_stale_pid_is_replaced(self):
+        tr.RAW_DIR.mkdir(parents=True)
+        (tr.RAW_DIR / ".lock").write_text("99999999\nleftover\n")
+        lock = tr.take_processing_lock()
+        self.addCleanup(lock.close)
+        self.assertEqual((tr.RAW_DIR / ".lock").read_text(), f"{os.getpid()}\n")
 
 
 class SummarizeCallTest(unittest.TestCase):
@@ -752,6 +782,78 @@ class RecordingGateTest(unittest.TestCase):
         with mock.patch.object(tr, "process_session", side_effect=process) as ps:
             tr.process_all([])
         self.assertEqual([c.args[0].name for c in ps.call_args_list], ["a", "b"])
+
+
+class SummarizeJsonTest(SummarizeCallTest):
+    """`clara summarize --json`: one JSON object on stdout per outcome, never a question."""
+
+    def run_json(self, *args, ask_local=None, **kwargs):
+        prints = []
+        with mock.patch.object(tr, "ask_claude", return_value="cloud") as claude, \
+                mock.patch.object(tr, "ask_local", **(ask_local or {"return_value": "local"})) as local, \
+                mock.patch.object(tr.sys.stdin, "isatty", return_value=kwargs.pop("tty", False)), \
+                mock.patch("builtins.input", return_value="y") as asked, \
+                mock.patch.object(tr.subprocess, "Popen") as popen, \
+                mock.patch("builtins.print", side_effect=lambda *a, **k: prints.append((a, k))):
+            rc = tr.summarize_call(*args, as_json=True, **kwargs)
+        self.claude, self.local, self.popen, self.asked = claude, local, popen, asked
+        stdout = [a for a, k in prints if k.get("file") is None]
+        self.stderr = [" ".join(map(str, a)) for a, k in prints if k.get("file") is tr.sys.stderr]
+        self.assertEqual(len(stdout), 1, prints)
+        return rc, json.loads(stdout[0][0])
+
+    def test_private_summary_written(self):
+        rc, obj = self.run_json("call", "local")
+        self.assertEqual(rc, 0)
+        self.assertEqual(obj, {"schema": 1, "outcome": "written", "mode": "local", "call": "call",
+                               "summary": str(self.calls / "call.summary.md")})
+        self.assertEqual(self.stderr, ["Summarizing call.md (local)…"])
+
+    def test_background_summary_started(self):
+        rc, obj = self.run_json("call", "local", background=True)
+        self.assertEqual((rc, obj["outcome"]), (0, "started"))
+        self.local.assert_not_called()
+        self.popen.assert_called_once()
+
+    def test_summary_already_exists(self):
+        (self.calls / "call.summary.md").write_text("old")
+        rc, obj = self.run_json("call", "local")
+        self.assertEqual((rc, obj), (4, {"schema": 1, "outcome": "exists", "mode": "local", "call": "call"}))
+        self.local.assert_not_called()
+        self.assertEqual((self.calls / "call.summary.md").read_text(), "old")
+
+    def test_not_a_transcript(self):
+        rc, obj = self.run_json("call.summary.md", "local")
+        self.assertEqual((rc, obj["outcome"], obj["call"]), (1, "error", None))
+        self.assertIn("pick the transcript", obj["message"])
+
+    def test_the_model_fails_in_the_foreground(self):
+        rc, obj = self.run_json("call", "local", ask_local={"side_effect": RuntimeError("model ran out of memory")})
+        self.assertEqual(rc, 1)
+        self.assertEqual(obj, {"schema": 1, "outcome": "error", "mode": "local", "call": "call",
+                               "message": "summary failed: model ran out of memory"})
+        self.assertFalse((self.calls / "call.summary.md").exists())
+
+    def test_consent_refused_for_a_private_call_in_a_terminal(self):
+        rc, obj = self.run_json("call", "cloud", tty=True)
+        self.assertEqual(rc, 3)
+        self.assertEqual(obj, {"schema": 1, "outcome": "consent_needed", "mode": "cloud", "call": "call",
+                               "reason": "This call was recorded as private.", "recorded_mode": "local"})
+        self.asked.assert_not_called()
+        self.claude.assert_not_called()
+
+    def test_consent_refused_for_an_unknown_recording(self):
+        self.write("call")
+        rc, obj = self.run_json("call", "cloud")
+        self.assertEqual(rc, 3)
+        self.assertEqual((obj["reason"], obj["recorded_mode"]),
+                         ("Clara doesn't know how this call was recorded.", None))
+        self.claude.assert_not_called()
+
+    def test_consent_given(self):
+        rc, obj = self.run_json("call", "cloud", allow_cloud=True)
+        self.assertEqual((rc, obj["outcome"]), (0, "written"))
+        self.claude.assert_called_once()
 
 
 if __name__ == "__main__":
