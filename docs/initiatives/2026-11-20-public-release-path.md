@@ -1,6 +1,6 @@
 # Path to a public Clara
 
-**Status:** open (phase 0 done; phase 1 nearly done: `toml-config` and `status-json` installed and archived 2026-11-30, the notification-quoting bugfix not started; phase 2 `summary-providers` planned; phases 3 to 5 not started)
+**Status:** open (phase 0 done; phase 1 done 2026-11-30: `toml-config`, `status-json` and the notification-quoting bugfix installed and archived; phase 2 `summary-providers` planned; phases 3 to 5 not started)
 
 ## Problem
 
@@ -150,7 +150,7 @@ In this order, because the status contract and the providers both sit on the con
 
 - `spec-driven`: one definition of config, in TOML. Python owns the defaults and the CLI and the menu read them from one place, so the three export lists and the second default table go away. `DIARIZATION_MODEL` becomes an ordinary key, and `doctor` checks the configured model's cache path. To settle in the design: what happens to an existing bash config, how the bash CLI gets its values, and the rule for `~` and `$HOME` in paths.
 - `spec-driven`: a machine-readable contract, `clara status --json` (state, session, elapsed, warnings, pending and failed counts) and JSON for the summarize outcomes that today are exit codes plus a first line of text. It also carries what a menu needs from the config (the calls folder, the default summary mode), since a native app cannot read the config the way the SwiftBar plugin sources it today.
-- `bugfix`: notification quoting, after reproducing it.
+- `bugfix`: notification quoting, after reproducing it. Reproduced on 2026-11-30, and worse than a missing notification: a crafted title (an imported file's name) ran shell commands. Fixed by passing notification text to `osascript` as an argument.
 
 ### Phase 2: summary providers (OpenSpec change, `spec-driven`)
 
