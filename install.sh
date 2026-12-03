@@ -4,6 +4,8 @@ set -euo pipefail
 
 [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]] || { echo "Needs macOS on Apple Silicon."; exit 1; }
 command -v brew >/dev/null || { echo "Install Homebrew first: https://brew.sh"; exit 1; }
+# The audio helper is built from source, so nothing is copied until it can be.
+command -v swiftc >/dev/null || { echo "Install the Command Line Tools first: xcode-select --install"; exit 1; }
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP_DIR="$HOME/.local/share/clara"
@@ -11,7 +13,7 @@ BIN_DIR="$HOME/.local/bin"
 CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/clara"
 
 echo "→ Homebrew packages"
-brew install ffmpeg python@3.12 switchaudio-osx
+brew install ffmpeg python@3.12
 brew list --cask blackhole-2ch >/dev/null 2>&1 || brew install --cask blackhole-2ch
 
 echo "→ App files"
@@ -20,6 +22,11 @@ cp "$HERE/transcribe.py" "$HERE/record.py" "$HERE/clara_config.py" "$HERE/clara_
    "$HERE/clara_providers.py" "$HERE/clara_setup.py" "$HERE/clara" "$HERE/clara-menu.sh" "$APP_DIR/"
 chmod +x "$APP_DIR/clara" "$APP_DIR/clara-menu.sh"
 ln -sf "$APP_DIR/clara" "$BIN_DIR/clara"
+
+echo "→ Audio helper (builds \"Clara Call Output\" during a call)"
+# Built beside the app and moved into place, so a failed build keeps the previous helper.
+swiftc -O "$HERE/clara-audio.swift" -o "$APP_DIR/clara-audio.new"
+mv "$APP_DIR/clara-audio.new" "$APP_DIR/clara-audio"
 
 if [[ -d /Applications/SwiftBar.app || -d "$HOME/Applications/SwiftBar.app" ]]; then
   echo "→ Menu bar (SwiftBar)"

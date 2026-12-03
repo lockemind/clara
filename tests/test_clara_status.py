@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 _xdg = tempfile.TemporaryDirectory()
 os.environ["XDG_CONFIG_HOME"] = _xdg.name
 
-NO_CALL_AUDIO = "  no call audio captured so far — is the output set to 'Calls Output'?\n"
+NO_CALL_AUDIO = "  no call audio captured so far — is the call app's speaker set to the system default?\n"
 MIC_SILENT = "  your mic is recording silence — check the input device and microphone permission\n"
 INTERRUPTED = "The last recording ended unexpectedly — run: clara stop  (to transcribe what was captured)\n"
 
@@ -211,15 +211,12 @@ class StatusObjectTest(StatusCase):
         self.session(pid=os.getpid(), others=False)
         self.assertEqual(self.status()["warnings"], [{
             "code": "no_call_audio",
-            "message": "no call audio captured so far — is the output set to 'Calls Output'?",
+            "message": "no call audio captured so far — is the call app's speaker set to the system default?",
         }])
 
-    def test_warning_names_the_configured_output(self):
-        self.config(f'CALLS_DIR = "{self.calls}"\nCALL_OUTPUT = "Headset + BlackHole"\n')
+    def test_both_tracks_silent(self):
         self.session(pid=os.getpid(), others=False, me=False)
-        st = self.status()
-        self.assertEqual([w["code"] for w in st["warnings"]], ["no_call_audio", "mic_silent"])
-        self.assertIn("'Headset + BlackHole'", st["warnings"][0]["message"])
+        self.assertEqual([w["code"] for w in self.status()["warnings"]], ["no_call_audio", "mic_silent"])
 
     def test_sound_anywhere_after_the_header_counts(self):
         s = self.session(pid=os.getpid())
@@ -289,6 +286,14 @@ class StatusJsonTest(StatusCase):
         self.assertEqual(r.returncode, 1)
         toml = self.xdg / "clara" / "config.toml"
         self.assertEqual(obj, {"schema": 1, "error": f"{toml}: KEEP_AUDIO must be true or false, not 1"})
+
+    def test_removed_call_output(self):
+        self.config('CALL_OUTPUT = "Headset + BlackHole"\n')
+        r, obj = self.run_json()
+        self.assertEqual(r.returncode, 1)
+        toml = self.xdg / "clara" / "config.toml"
+        self.assertEqual(obj, {"schema": 1, "error": f"{toml}: CALL_OUTPUT was removed: "
+                                                     "Clara now builds the call output itself; delete this line"})
 
 
 class StatusChangesNothingTest(StatusCase):

@@ -22,7 +22,7 @@ import clara_config as cc
 HOME = str(Path.home())
 DEFAULTS = {
     "CALLS_DIR": f"{HOME}/Calls", "MIC_DEVICE": "default", "CAPTURE_DEVICE": "BlackHole 2ch",
-    "CALL_OUTPUT": "Calls Output", "SWITCH_OUTPUT": True, "SILENCE_CHECK_SECONDS": 30,
+    "SWITCH_OUTPUT": True, "SILENCE_CHECK_SECONDS": 30,
     "MODEL": "mlx-community/whisper-large-v3-mlx", "LANGS": "en,pt", "PROMPT": "",
     "KEEP_AUDIO": False, "DIARIZE": True, "DIARIZATION_MODEL": "pyannote/speaker-diarization-community-1",
     "SUMMARY": "off", "SUMMARY_CLOUD_PROVIDER": "claude-cli", "SUMMARY_CLOUD_MODEL": "claude-opus-5-5",
@@ -221,6 +221,10 @@ class ConfigErrorTest(ConfigCase):
                          f"{self.toml}: SUMMARY_MODEL was renamed to SUMMARY_CLOUD_MODEL")
         self.assertEqual(self.error('LOCAL_SUMMARY_MODEL = "org/m"\n'),
                          f"{self.toml}: LOCAL_SUMMARY_MODEL was renamed to SUMMARY_LOCAL_MODEL")
+
+    def test_removed_call_output_says_to_delete_it(self):
+        self.assertEqual(self.error('CALL_OUTPUT = "Calls Output"\n'),
+                         f"{self.toml}: CALL_OUTPUT was removed: Clara now builds the call output itself; delete this line")
 
     def test_a_key_in_the_config_is_refused_without_echoing_it(self):
         secret = "sk-ant-not-a-real-key-123"

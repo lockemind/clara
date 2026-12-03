@@ -23,6 +23,8 @@ LOCAL_PROVIDERS = ("mlx", "openai-compatible")
 LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
 # Keys from before the summary slots, reported with their new name.
 RENAMED = {"SUMMARY_MODEL": "SUMMARY_CLOUD_MODEL", "LOCAL_SUMMARY_MODEL": "SUMMARY_LOCAL_MODEL"}
+# Keys that no longer exist, reported with what to do instead of "unknown key".
+REMOVED = {"CALL_OUTPUT": "Clara now builds the call output itself; delete this line"}
 
 # key: (kind, default, comment). Kinds: "str", "path" (a leading ~ is the home folder),
 # "bool", "int" (whole number, 0 or more), or a tuple of the allowed strings.
@@ -31,8 +33,7 @@ KEYS: dict[str, tuple[object, object, str]] = {
     "CALLS_DIR": ("path", "~/Calls", "transcripts land here; sessions in .raw/ inside it"),
     "MIC_DEVICE": ("str", "default", 'your mic ("default" = system input), or an exact name from: clara devices'),
     "CAPTURE_DEVICE": ("str", "BlackHole 2ch", "where the other side's audio is captured"),
-    "CALL_OUTPUT": ("str", "Calls Output", "the Multi-Output Device you create in Audio MIDI Setup"),
-    "SWITCH_OUTPUT": ("bool", True, "switch the system output to CALL_OUTPUT while recording"),
+    "SWITCH_OUTPUT": ("bool", True, "build \"Clara Call Output\" and switch to it while recording"),
     "SILENCE_CHECK_SECONDS": ("int", 30, "warn if a track is still silent by then (0 = off)"),
     "MODEL": ("path", "mlx-community/whisper-large-v3-mlx", "Whisper model (Hugging Face name or local folder)"),
     "LANGS": ("str", "en,pt", "languages to choose from, comma-separated"),
@@ -128,6 +129,8 @@ def parse(text: str, path: Path) -> dict[str, object]:
         if key.upper().endswith(("_API_KEY", "_TOKEN")):  # the value is never echoed
             raise ConfigError(f"{path}: API keys are not read from the config; run clara setup to store it "
                               f"in the Keychain, or set {key_variable(key)}")
+        if key in REMOVED:
+            raise ConfigError(f"{path}: {key} was removed: {REMOVED[key]}")
         if key in RENAMED:
             raise ConfigError(f"{path}: {key} was renamed to {RENAMED[key]}")
         if key not in KEYS:

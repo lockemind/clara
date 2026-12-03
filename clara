@@ -18,6 +18,7 @@ set -euo pipefail
 
 APP_DIR="${CLARA_APP_DIR:-$HOME/.local/share/clara}"
 PY="$APP_DIR/venv/bin/python"
+AUDIO="$APP_DIR/clara-audio"   # builds and removes "Clara Call Output" (clara-audio.swift)
 
 die()    { echo "clara: $*" >&2; exit 1; }
 # With --json, an error is one JSON object on stdout, built by clara_config.py (ARCHITECTURE §4.4.2).
@@ -29,11 +30,14 @@ notify() { osascript -e 'on run argv' -e 'display notification (item 1 of argv) 
 current_session() { [[ -f "$STATE" ]] && [[ -d "$(cat "$STATE")" ]] && cat "$STATE"; }
 is_running()      { [[ -f "$1/record.pid" ]] && kill -0 "$(cat "$1/record.pid")" 2>/dev/null; }
 
+# Back to the output in use before the call (its UID, or a name from before UIDs), and delete
+# "Clara Call Output". Safe to run twice: the helper finds its device by UID.
 restore_output() {
-  local s="$1"
-  if [[ -s "$s/prev_output" ]] && command -v SwitchAudioSource >/dev/null; then
-    SwitchAudioSource -t output -s "$(cat "$s/prev_output")" >/dev/null 2>&1 || true
-  fi
+  local s="$1" msg
+  [[ -s "$s/prev_output" && -x "$AUDIO" ]] || return 0
+  msg=$("$AUDIO" stop "$(cat "$s/prev_output")" 2>&1) || { echo "warning: ${msg#clara-audio: }" >&2; return 0; }
+  [[ "$msg" == "restored nothing"* ]] && echo "note: ${msg#restored nothing: }" >&2
+  return 0
 }
 
 # True while a track holds nothing but digital silence: BlackHole got no audio, or the
@@ -53,7 +57,7 @@ watch_silence() {
     sleep "$SILENCE_CHECK_SECONDS"
     [[ "$(cat "$STATE" 2>/dev/null)" == "$session" ]] && is_running "$session" || exit 0
     track_silent "$session" others.wav \
-      && notify "No call audio captured yet — is the output set to '$CALL_OUTPUT'?"
+      && notify "No call audio captured yet — is the call app's speaker set to the system default?"
     track_silent "$session" me.wav \
       && notify "Your mic is recording silence — check the input device and microphone permission"
   ) >/dev/null 2>&1 &
@@ -104,18 +108,21 @@ cmd_start() {
   echo "$summary" >"$session/summary"
   date +%s >"$session/started"
 
-  if [[ "$SWITCH_OUTPUT" == true ]] && command -v SwitchAudioSource >/dev/null; then
-    local out; out=$(SwitchAudioSource -c -t output 2>/dev/null || true)
-    if [[ "$out" == "$CALL_OUTPUT" ]]; then
-      # stuck on CALL_OUTPUT (an earlier stop couldn't restore): go back to the headset instead,
-      # i.e. the current input when it's also an output. Otherwise leave the output as it is.
-      out=$(SwitchAudioSource -c -t input 2>/dev/null || true)
-      grep -qxF -- "$out" < <(SwitchAudioSource -a -t output 2>/dev/null) || out=""
+  # Build "Clara Call Output" from the output in use plus the capture device, and switch to it.
+  # The helper recovers a leftover one itself; a failure is warned about and the call still recorded.
+  if [[ "$SWITCH_OUTPUT" == true ]]; then
+    local routed
+    if [[ ! -x "$AUDIO" ]]; then
+      routed="the audio helper is not installed in $APP_DIR — run ./install.sh"
+    elif routed=$("$AUDIO" start "$CAPTURE_DEVICE" 2>&1); then
+      case "$routed" in
+        switched\ *)  printf '%s\n' "${routed#switched }" >"$session/prev_output"; routed="" ;;
+        unchanged\ *) echo "Output left as it is: ${routed#unchanged output }"; routed="" ;;
+      esac
     fi
-    [[ -n "$out" ]] && echo "$out" >"$session/prev_output"
-    if ! SwitchAudioSource -t output -s "$CALL_OUTPUT" >/dev/null 2>&1; then
-      echo "warning: couldn't switch output to '$CALL_OUTPUT' — the other side won't be captured unless audio goes through $CAPTURE_DEVICE (check with: clara doctor)" >&2
-      notify "Couldn't switch output to '$CALL_OUTPUT' — the other side may not be recorded"
+    if [[ -n "$routed" ]]; then
+      echo "warning: ${routed#clara-audio: } — the other side won't be recorded unless the output reaches $CAPTURE_DEVICE (check with: clara doctor)" >&2
+      notify "Couldn't set up the call output — the other side may not be recorded"
     fi
   fi
 
@@ -232,7 +239,7 @@ doc_ok()   { echo "  ✓ $*"; }
 doc_fail() { echo "  ✗ $*"; bad=1; }
 
 cmd_doctor() {
-  local bad=0 devices outputs model_dir
+  local bad=0 devices route model_dir
   if command -v ffmpeg >/dev/null; then
     doc_ok "ffmpeg"
     devices=$(cmd_devices || true)
@@ -244,13 +251,13 @@ cmd_doctor() {
     doc_fail "ffmpeg not found — brew install ffmpeg"
   fi
 
+  # Reads only: doctor never builds, deletes or switches a device, so it is safe during a call.
   if [[ "$SWITCH_OUTPUT" == true ]]; then
-    if command -v SwitchAudioSource >/dev/null; then
-      outputs=$(SwitchAudioSource -a -t output 2>/dev/null || true)
-      if grep -qxF "$CALL_OUTPUT" <<<"$outputs"; then doc_ok "output device '$CALL_OUTPUT'"
-      else doc_fail "output device '$CALL_OUTPUT' not found — create the Multi-Output Device in Audio MIDI Setup (README, step 2)"; fi
+    if [[ -x "$AUDIO" ]] && "$AUDIO" list >/dev/null 2>&1; then
+      doc_ok "audio helper"
+      route=$("$AUDIO" describe "$CAPTURE_DEVICE" 2>/dev/null) && echo "  · $route"
     else
-      doc_fail "SwitchAudioSource not found — brew install switchaudio-osx"
+      doc_fail "audio helper not installed in $APP_DIR — run ./install.sh"
     fi
   fi
 

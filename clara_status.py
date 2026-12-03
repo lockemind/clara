@@ -72,11 +72,11 @@ def queue_counts(raw: Path) -> tuple[int, int]:
     return pending, failed
 
 
-def warnings(session: Path, call_output: str) -> list[dict[str, str]]:
+def warnings(session: Path) -> list[dict[str, str]]:
     found = []
     if track_silent(session / "others.wav"):
         found.append({"code": "no_call_audio",
-                      "message": f"no call audio captured so far — is the output set to '{call_output}'?"})
+                      "message": "no call audio captured so far — is the call app's speaker set to the system default?"})
     if track_silent(session / "me.wav"):
         found.append({"code": "mic_silent",
                       "message": "your mic is recording silence — check the input device and microphone permission"})
@@ -107,7 +107,7 @@ def status(values: dict[str, object], now: float | None = None) -> dict:
             "elapsed_seconds": int(now) - started if running and started is not None else None,
         }
         if running:
-            found = warnings(session, str(values["CALL_OUTPUT"]))
+            found = warnings(session)
     pending, failed = queue_counts(raw)
     return {
         "schema": SCHEMA,
