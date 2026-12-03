@@ -75,6 +75,9 @@ Restoring by name would pick the wrong one of two "DELL U2518D" outputs. `stop` 
 
 `clara_config.py` gets a `REMOVED` table beside `RENAMED`, so the key stops every command with "CALL_OUTPUT was removed: Clara now builds the call output itself; delete this line". `SWITCH_OUTPUT = false` keeps meaning "leave the output alone": the escape hatch for users who route audio themselves.
 
+- *Alternative: deprecate `CALL_OUTPUT`, ignored with a warning.* Not breaking, but it keeps a key that does nothing and lets the old setup linger unnoticed. Rejected.
+- *Alternative: keep `CALL_OUTPUT` as a fallback the system switches to when building fails.* Two routing paths to keep working, and the fallback only works with the one headset the hand-made device holds. Rejected; selecting a hand-made device by hand still works through decision 3.
+
 ### 7. Messages, doctor and the status warning
 
 - The silence notification and the `no_call_audio` warning ask whether the call app's speaker is set to the system default, the one setting the user still controls. The JSON `code` is unchanged; the message changes, and the golden tests in `tests/test_clara_status.py` with it.
@@ -111,4 +114,5 @@ Effect on data:
 
 ## Findings & wrong turns
 
-_Filled in during apply._
+- **Device lookups (task 1.1).** `clara-audio list` on the owner's Mac shows both "DELL U2518D" outputs with different UIDs, confirming that names can't identify the output to restore (decision 5). It also shows two hand-made Multi-Output Devices ("Calls Output" and "Calls Output Realtek"), both containing `BlackHole2ch_UID`, so decision 3 leaves either alone. A subdevice UID can name a headset that isn't connected now ("Calls Output" lists a Bluetooth headset that is absent from the output list), so lookups go by the device list, never by trusting an aggregate's subdevices to exist.
+- Core Audio returns names, UIDs and the subdevice list as +1 CoreFoundation references; the helper reads them through `Unmanaged` and takes ownership, and restricts the fixed-size readers to `BitwiseCopyable` types so a CF value can't be read through them by mistake.
