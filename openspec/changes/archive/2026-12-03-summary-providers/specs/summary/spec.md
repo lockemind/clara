@@ -54,7 +54,7 @@ Verified by: unit, `SummarizeTest.test_private_uses_the_local_model_and_says_so`
 
 ### Requirement: Summarising on demand
 
-`clara summarize CALL [--private|--cloud] [--allow-cloud] [--overwrite] [--background]` SHALL (re)write the summary for an existing transcript, using `SUMMARY` by default. When `SUMMARY` is `off` or not set and neither `--cloud` nor `--private` is given, it SHALL print "Choose a summary: add --private (on this Mac) or --cloud." and exit 1, sending nothing. An existing summary SHALL be replaced only as described in "An existing summary is kept unless overwriting is asked for". It SHALL exit 1 when the transcript doesn't exist.
+`clara summarize CALL` SHALL (re)write the summary of an existing transcript, in the mode `--private` or `--cloud` gives, else `SUMMARY`. With neither flag and `SUMMARY` `off` or not set, it SHALL print "Choose a summary: add --private (on this Mac) or --cloud." and exit 1, sending nothing. It SHALL exit 1 when the transcript doesn't exist, and replace an existing summary only as "An existing summary is kept unless overwriting is asked for" allows.
 
 Verified by: unit
 
@@ -72,7 +72,7 @@ Verified by: unit
 
 ### Requirement: Consent before a cloud summary of a non-cloud call
 
-When an on-demand summary is `cloud`, the cloud slot leaves the Mac, and the recorded mode is `local`, `off` or unknown, the system SHALL NOT send the transcript unless consent is given: `--allow-cloud`, or `y` to a `Send it to <destination> anyway? [y/N]` question asked when stdin is a terminal and `--json` is not given. Without a terminal it SHALL print why and exit 3; with `--json` it SHALL report the JSON consent outcome and exit 3. A `local` summary, and a cloud slot that does not leave the Mac, SHALL never be checked.
+When an on-demand summary is `cloud`, the cloud slot leaves the Mac, and the recorded mode is `local`, `off` or unknown, the system SHALL NOT send the transcript without consent: `--allow-cloud`, or `y` to `Send it to <destination> anyway? [y/N]`, asked only when stdin is a terminal and `--json` is not given. Otherwise it SHALL exit 3, printing why, or with `--json` reporting the JSON consent outcome. A `local` summary, and a cloud slot on this Mac, SHALL never be checked.
 
 Verified by: unit
 
@@ -103,6 +103,20 @@ Verified by: unit
 #### Scenario: Private summary of a cloud call
 - **WHEN** the user runs `clara summarize <call> --private` on a call recorded `cloud`
 - **THEN** a local summary is written without a question
+
+### Requirement: A failed summary never costs the transcript
+
+If the automatic summary fails, the system SHALL log why, notify "Summary failed (retry with: clara summarize <call>)", write no summary file, and still count the session as transcribed.
+
+Verified by: unit for no summary file, `SummarizeTest.test_a_failed_provider_writes_nothing`; the log and notification of the automatic run: none
+
+#### Scenario: claude not logged in
+- **WHEN** the cloud slot is `claude-cli` and claude exits with an error
+- **THEN** the transcript exists, the session is not marked failed, and a notification gives the retry command
+
+#### Scenario: Provider call fails
+- **WHEN** the slot's provider fails (for example the Anthropic key is missing, or the local server is down)
+- **THEN** the transcript exists, the session is not marked failed, no `<call>.summary.md` is written, and a notification gives the retry command
 
 ## REMOVED Requirements
 

@@ -47,3 +47,17 @@ Verified by: unit, `ConfigFileTest.test_defaults_without_a_file`
 #### Scenario: No summary keys set
 - **WHEN** `config.toml` sets none of the summary keys
 - **THEN** `SUMMARY` is `off`, the cloud slot is `claude-cli` with `claude-opus-5-5`, and the local slot is `mlx`
+
+### Requirement: A leading ~ in paths is the home folder
+
+In `CALLS_DIR`, `VOICES_FILE`, `SUMMARY_CLAUDE_CONFIG_DIR`, and in `MODEL`, `DIARIZATION_MODEL` and `SUMMARY_LOCAL_MODEL` (which may name a local model folder), a value that is `~` or starts with `~/` SHALL have that `~` replaced by the user's home folder. Nothing else in any value SHALL be expanded: no `$VARIABLE`, and no `~` elsewhere in the value.
+
+Verified by: unit, `ConfigFileTest.test_only_a_leading_tilde_is_expanded`
+
+#### Scenario: Tilde
+- **WHEN** the config sets `CALLS_DIR = "~/Work calls"`
+- **THEN** transcripts go to `<home>/Work calls`
+
+#### Scenario: Shell variable
+- **WHEN** the config sets `SUMMARY_CLAUDE_CONFIG_DIR = "$HOME/.claude-work"`
+- **THEN** the value is used as written, with a literal `$HOME` in the folder name

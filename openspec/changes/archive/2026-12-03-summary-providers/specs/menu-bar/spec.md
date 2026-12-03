@@ -37,3 +37,39 @@ Verified by: manual
 #### Scenario: Cloud label for the Anthropic API
 - **WHEN** `SUMMARY_CLOUD_PROVIDER = "anthropic"`
 - **THEN** the submenu shows "Cloud summary (Claude API)…"
+
+### Requirement: Consent dialog for a cloud summary
+
+When `clara summarize` exits 3, the menu SHALL show its message in a dialog with "Cancel" (the default) and "Send anyway". "Send anyway" SHALL re-run the same command with `--allow-cloud`; "Cancel" SHALL send nothing.
+
+Verified by: manual
+
+#### Scenario: Private call sent to the cloud by mistake
+- **WHEN** the user picks "Cloud summary (<cloud label>)…", chooses a call recorded as private, and presses Enter in the dialog
+- **THEN** nothing is sent to the cloud slot's provider
+
+#### Scenario: The dialog names the destination
+- **WHEN** `SUMMARY_CLOUD_PROVIDER = "anthropic"` and the user picks "Cloud summary (Claude API)…" for a call recorded as private
+- **THEN** the dialog reads "This call was recorded as private. Send it to Claude (the Anthropic API) anyway?"
+
+#### Scenario: Deliberate cloud summary
+- **WHEN** the user picks "Send anyway" in that dialog
+- **THEN** a cloud summary is written in the background
+
+### Requirement: Confirm before replacing a summary
+
+When `clara summarize` exits 4, the menu SHALL show "<call> already has a summary. Replace it?" with "Cancel" (the default) and "Replace". "Replace" SHALL re-run the same command with `--overwrite`; "Cancel" SHALL change nothing. Each re-run after a dialog SHALL keep the flags added by earlier dialogs.
+
+Verified by: manual
+
+#### Scenario: Summary kept
+- **WHEN** the user chooses a transcript that has a summary and presses Enter in the dialog
+- **THEN** the existing summary is unchanged and nothing is sent
+
+#### Scenario: Summary replaced
+- **WHEN** the user picks "Replace"
+- **THEN** a new summary is written in the background over the old one
+
+#### Scenario: Replacing the summary of a private call in the cloud
+- **WHEN** the user picks "Cloud summary (<cloud label>)…" for a call recorded as private that has a summary, and picks "Replace"
+- **THEN** the consent dialog follows, and only "Send anyway" sends the call, with both `--overwrite` and `--allow-cloud`

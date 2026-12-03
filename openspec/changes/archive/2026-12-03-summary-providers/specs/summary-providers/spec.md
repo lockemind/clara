@@ -158,10 +158,14 @@ Verified by: manual
 
 ### Requirement: Summaries are off until chosen
 
-While `config.toml` does not set `SUMMARY`, `clara start` and `clara import` SHALL print "Summaries are off until you choose: run clara setup." and record the call with no summary.
+While `config.toml` does not set `SUMMARY`, `clara start` and `clara import` SHALL record the call with no summary and, unless `--cloud`, `--private` or `--no-summary` chose the mode for that call, print "Summaries are off until you choose: run clara setup." Writing any `SUMMARY` value, `off` included, counts as a choice.
 
-Verified by: unit
+Verified by: unit, `CliJsonTest.test_import_reminds_to_choose_a_summary_until_one_is_chosen`
 
 #### Scenario: Fresh install
 - **WHEN** `config.toml` has no `SUMMARY` and the user runs `clara start "Standup"`
 - **THEN** the session's summary mode is `off`, and the hint is printed
+
+#### Scenario: A flag chooses for this call
+- **WHEN** `config.toml` has no `SUMMARY` and the user runs `clara start --private "1:1"`
+- **THEN** the call is recorded `local`, and the hint is not printed
