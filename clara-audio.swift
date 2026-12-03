@@ -179,7 +179,7 @@ func start(capture name: String) throws {
             inUse = try device(uid: uid)
         }
         try destroy(leftover)
-        current = try inUse ?? defaultOutput()  // headset gone: take what macOS picked instead
+        current = try inUse ?? settledOutput()  // headset gone: take what macOS picked instead
     }
 
     if reaches(current, capture) {
@@ -195,6 +195,54 @@ func start(capture name: String) throws {
     print("switched \(current.uid)")
 }
 
+/// The system output once macOS has moved off a device that was just deleted: for a moment the
+/// default still names the deleted device and reading it fails.
+func settledOutput() throws -> Device {
+    for _ in 0..<40 {
+        if let output = try? defaultOutput(), output.uid != callOutputUID { return output }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+    }
+    return try defaultOutput()
+}
+
+/// `stop <uid-or-name>`: switches back to the output remembered at start, then deletes Clara Call
+/// Output. A name is accepted for sessions started before prev_output held UIDs; it must match
+/// exactly one output. Prints `restored <name>` or `restored nothing: <why>`.
+func stop(previous target: String) throws {
+    let outputs = try outputDevices()
+    var back = outputs.first { $0.uid == target }
+    var why = "\"\(target)\" is not connected"
+    if back == nil {
+        do { back = try device(named: target, in: outputs) } catch let error as AudioError {
+            if !error.message.hasSuffix("was not found") { why = error.message }
+        }
+    }
+    if let back, back.uid != callOutputUID { try setDefaultOutput(back) }
+    if let leftover = try device(uid: callOutputUID) { try destroy(leftover) }
+
+    if let back, back.uid != callOutputUID {
+        print("restored \(back.name)")
+    } else {
+        // Deleting the current output makes macOS pick another one; say which.
+        print("restored nothing: \(why); the output is now \"\(try settledOutput().name)\"")
+    }
+}
+
+/// `describe <capture name>`: what `start` would do now, as one sentence. Reads only.
+func describe(capture name: String) throws {
+    let capture = try captureDevice(name)
+    var current = try defaultOutput()
+    if current.uid == callOutputUID,
+       let uid = current.subdeviceUIDs.first(where: { $0 != capture.uid }), let inside = try device(uid: uid) {
+        current = inside  // a leftover: start rebuilds from the output inside it
+    }
+    if reaches(current, capture) {
+        print("the next call plays to \"\(current.name)\" as it is: it already reaches \"\(capture.name)\"")
+    } else {
+        print("the next call is heard on \"\(current.name)\" and recorded through \"\(capture.name)\"")
+    }
+}
+
 // MARK: - Commands
 
 /// A transport type's four-character code, e.g. "bltn" (built-in), "usb ", "blue", "grup" (aggregate).
@@ -203,7 +251,8 @@ func fourCC(_ value: UInt32) -> String {
     return bytes.allSatisfy({ $0 >= 32 && $0 < 127 }) ? String(decoding: bytes, as: UTF8.self) : String(value)
 }
 
-// Temporary debug command for task 1.1: one output per line, tab-separated, "*" on the current one.
+// Debug: one output per line, tab-separated, "*" on the current one; for aggregates, the clock and
+// drift lines. CLAUDE.md points here for finding a device's UID by hand.
 func list() throws {
     let current = try defaultOutput().uid
     for d in try outputDevices() {
@@ -228,13 +277,20 @@ func printClock(_ d: Device) throws {
     print("    clock: \((main as String?) ?? "?")\tdrift: [\(drift.joined(separator: ", "))]")
 }
 
-let usage = "usage: clara-audio list | start <capture device name>"
+let usage = """
+usage: clara-audio start <capture device name>
+       clara-audio stop <uid or name of the output to restore>
+       clara-audio describe <capture device name>
+       clara-audio list
+"""
 
 do {
     let args = Array(CommandLine.arguments.dropFirst())
     switch args.first {
     case "list" where args.count == 1: try list()
     case "start" where args.count == 2: try start(capture: args[1])
+    case "stop" where args.count == 2: try stop(previous: args[1])
+    case "describe" where args.count == 2: try describe(capture: args[1])
     default:
         FileHandle.standardError.write(Data((usage + "\n").utf8))
         exit(2)
