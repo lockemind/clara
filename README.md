@@ -1,6 +1,6 @@
 # Clara — local call transcripts (EN/PT)
 
-Clara records your mic and the call audio as two separate tracks. After the call, it transcribes them **on your Mac**, using Whisper large-v3 on the Apple Silicon GPU. It works out which language each speaker is using, so switching between English and Portuguese mid-call works, and it tells the remote speakers apart. The result is one Markdown file per call in `~/Calls`, and the audio is deleted afterwards. A summary with next steps per person and references to look up is written next to it, by Claude or, for private calls, by a model on the Mac ([Summaries](#summaries)).
+Clara records your mic and the call audio as two separate tracks. After the call, it transcribes them **on your Mac**, using Whisper large-v3 on the Apple Silicon GPU. It works out which language each speaker is using, so switching between English and Portuguese mid-call works, and it tells the remote speakers apart. The result is one Markdown file per call in `~/Calls`, and the audio is deleted afterwards. If you choose, a summary with next steps per person and references to look up is written next to it: privately on the Mac, or by a cloud model you pick ([Summaries](#summaries), and [What leaves your Mac](#what-leaves-your-mac)).
 
 New here? [HOW-IT-WORKS.md](HOW-IT-WORKS.md) explains the whole system in plain terms.
 
@@ -16,7 +16,7 @@ New here? [HOW-IT-WORKS.md](HOW-IT-WORKS.md) explains the whole system in plain 
 cd clara && chmod +x install.sh clara && ./install.sh
 ```
 
-The installer sets up ffmpeg, BlackHole (a virtual audio driver), SwitchAudioSource, and a Python environment with `sounddevice`, `mlx-whisper`, `silero-vad` and `pyannote.audio`. It also downloads the models once (see [Telling speakers apart](#telling-speakers-apart) for the one that needs a Hugging Face login). Apart from that one download, nothing uses the network. Installing BlackHole asks for your password, and you may need to log out and back in before it shows up. It writes a starter `~/.config/clara/config.toml` with every setting at its default (see [Config](#config)).
+The installer sets up ffmpeg, BlackHole (a virtual audio driver), SwitchAudioSource, and a Python environment with `sounddevice`, `mlx-whisper`, `silero-vad`, `pyannote.audio`, `mlx-lm` (private summaries) and `anthropic` (cloud summaries through the Anthropic API). It also downloads the models once (see [Telling speakers apart](#telling-speakers-apart) for the one that needs a Hugging Face login). Apart from that one download and the cloud summaries you choose, nothing uses the network. Installing BlackHole asks for your password, and you may need to log out and back in before it shows up. It writes a starter `~/.config/clara/config.toml` with every setting at its default (see [Config](#config)), then runs `clara setup` to ask how you want summaries written. Until you choose, calls get no summary.
 
 ## 2. One-time audio setup
 
@@ -41,16 +41,17 @@ clara stop                  # stop; transcription runs in the background, notifi
 clara status                # recording? anything pending? (--json for scripts)
 clara process               # run/retry transcription in the foreground
 clara import FILE_OR_FOLDER # transcribe recordings made elsewhere (see below)
-clara summarize CALL        # write a call's summary (--overwrite to replace one)
+clara summarize CALL        # write a call's summary (--private or --cloud; --overwrite to replace one)
+clara setup                 # choose the summary after each call: where it goes and who writes it
 clara devices               # list audio device names (for the config)
-clara doctor                # check the setup: tools, audio devices, model
+clara doctor                # check the setup: tools, audio devices, models, summary providers
 ```
 
 Run `clara doctor` after the audio setup, and whenever a transcript is missing the other side. While recording, you get a notification if no call audio has been captured after 30 s, which usually means the system output isn't *Calls Output*.
 
 ### From the menu bar
 
-With [SwiftBar](https://swiftbar.app) installed, Clara gets a menu bar item: `◯` when idle, a red `● 12m34s` while recording. **Start** opens a submenu with the summary modes: **Cloud summary**, **Private summary** (`--private`) and **No summary** (`--no-summary`), with your config's `SUMMARY` marked as the default. Each asks for the call title, which can be left empty. **Stop recording** is the same as `clara stop`. Under the menu, `clara status`'s warnings and the transcription queue are listed.
+With [SwiftBar](https://swiftbar.app) installed, Clara gets a menu bar item: `◯` when idle, a red `● 12m34s` while recording. **Start** opens a submenu with the summary modes: **Cloud summary (…)**, named after your cloud provider (`--cloud`), **Private summary** (`--private`) and **No summary** (`--no-summary`), with your config's `SUMMARY` marked as the default. Each asks for the call title, which can be left empty. **Stop recording** is the same as `clara stop`. Under the menu, `clara status`'s warnings and the transcription queue are listed.
 
 ```bash
 brew install --cask swiftbar   # without admin rights: add --appdir ~/Applications
@@ -108,51 +109,101 @@ Each name you give adds a sample, so naming the same person in a couple of calls
 
 ## Summaries
 
-After each transcript, Clara writes `~/Calls/<call>.summary.md` next to it. It has three sections: a short summary, next steps per person ("Me" is you) with timestamps, and references worth looking up (books, films, sites, products, talks). The transcript itself is never changed.
+After each transcript, Clara can write `~/Calls/<call>.summary.md` next to it. It has three sections: a short summary, next steps per person ("Me" is you) with timestamps, and references worth looking up (books, films, sites, products, talks). The transcript itself is never changed.
 
-**Cloud summaries send the transcript text off the Mac.** The default, `SUMMARY = "cloud"`, sends it to Anthropic: Claude (`SUMMARY_MODEL`, default `claude-opus-5-5`) writes the summary through the `claude` CLI, with no tools and without your Claude Code settings. Audio never leaves the Mac.
+**Nothing is summarised until you choose.** `install.sh` runs `clara setup`, which asks; run it again any time:
 
-Which Claude account pays for it is set by `SUMMARY_CLAUDE_CONFIG_DIR`, a Claude Code config folder. With separate work and personal logins (`CLAUDE_CONFIG_DIR="$HOME/.claude-work" claude`, often behind an alias), set the same folder in the config, because Clara doesn't see shell aliases:
-
-```toml
-SUMMARY_CLAUDE_CONFIG_DIR = "~/.claude-work"
+```
+$ clara setup
+After each call, write a summary:
+  1) local  private: written on this Mac, nothing is sent
+  2) cloud  the transcript is sent to a provider you choose
+  3) off    no summary (clara summarize can still write one later)
 ```
 
-Left empty, Clara uses `claude`'s default login. `clara doctor` shows which account summaries will use, or fails if it isn't logged in.
+It then asks who writes that kind of summary, the model and, for a server, its address, and sets just those lines in `config.toml`. Until `SUMMARY` is set, `clara start` and `clara import` remind you: "Summaries are off until you choose: run clara setup."
+
+There are two kinds, and each has its own provider:
+
+| Mode | Flag | Providers (`SUMMARY_CLOUD_PROVIDER` / `SUMMARY_LOCAL_PROVIDER`) |
+|---|---|---|
+| `local`: private | `--private` | `mlx` (default): a model Clara runs itself on the GPU. `openai-compatible`: a server **on this Mac**, such as Ollama or LM Studio |
+| `cloud` | `--cloud` | `claude-cli` (default): Claude through the `claude` CLI and your Claude Code login. `anthropic`: the Anthropic API with an API key. `openai-compatible`: any server at a base URL you give |
+
+A private summary can only reach this Mac: `SUMMARY_LOCAL_BASE_URL` must be on `localhost`, `127.0.0.1` or `::1`, and anything else stops Clara with a message before anything is sent. A cloud provider set to one of those addresses counts as local too, and is never asked about. Clara trusts a server on those addresses: if it passes requests on to somewhere else, they leave the Mac.
 
 Choose per call:
 
 ```bash
 clara start "Client sync"                # the config default (SUMMARY)
-clara start --private "1:1 with Ana"     # local model: nothing leaves the Mac
+clara start --private "1:1 with Ana"     # private: nothing leaves the Mac
 clara start --no-summary "Interview"     # no summary
-clara start --cloud "Stand-up"           # Claude, when the default is local or off
+clara start --cloud "Stand-up"           # the cloud provider, when the default is local or off
 ```
 
 Write a summary later, for an older call or one recorded with `--no-summary`, or rewrite one after naming speakers:
 
 ```bash
-clara summarize 2026-10-23_1431_stand-up --private                # local model
-clara summarize 2026-10-23_1431_stand-up --cloud --allow-cloud    # Claude, for a call not recorded with a cloud summary
+clara summarize 2026-10-23_1431_stand-up --private                # private
+clara summarize 2026-10-23_1431_stand-up --cloud --allow-cloud    # cloud, for a call not recorded with a cloud summary
 clara summarize 2026-10-23_1431_stand-up --private --overwrite    # replace the existing summary
 ```
 
-Without a flag it uses `SUMMARY`, or cloud when `SUMMARY` is `off`. Two checks protect you from slips:
+Without a flag it uses `SUMMARY`; when that is `off` or not chosen it asks you to add `--private` or `--cloud`, and sends nothing. Two checks protect you from slips:
 
 - **An existing summary is kept** unless you add `--overwrite` (the command exits 4 otherwise).
-- **A call recorded as private or with no summary isn't sent to Claude by accident.** Each new transcript starts with front matter recording how it was recorded (`summary: local`). A cloud summary of a call recorded `local` or `off`, or one Clara can't tell (older transcripts whose `.raw/` folder is gone), asks `Send it to Claude anyway? [y/N]` in a terminal, and refuses without one (exit 3). `--allow-cloud` says yes up front. Private summaries are never checked.
+- **A call recorded as private or with no summary isn't sent to the cloud by accident.** Each new transcript starts with front matter recording how it was recorded (`summary: local`). A cloud summary of a call recorded `local` or `off`, or one Clara can't tell (older transcripts whose `.raw/` folder is gone), asks `Send it to <where> anyway? [y/N]` in a terminal, naming the provider (for example "Claude (the Anthropic API)" or `llm.example.com`), and refuses without one (exit 3). `--allow-cloud` says yes up front. Private summaries are never checked.
 
 `--background` runs the checks, returns, and notifies when the summary is written. Summaries run one at a time: a second one waits for the first, including the automatic one after a call.
 
-From the menu bar, **Summarize a call ▸ Cloud summary (Claude)… / Private summary (on this Mac)…** opens a file picker in `~/Calls` and summarises in the background. If the call already has a summary it asks "Replace it?", and before sending a private call to Claude it asks again; Cancel is the default in both.
+From the menu bar, **Summarize a call ▸ Cloud summary (…)… / Private summary (on this Mac)…** opens a file picker in `~/Calls` and summarises in the background. If the call already has a summary it asks "Replace it?", and before sending a private call to the cloud it asks again; Cancel is the default in both.
 
-The local model (`LOCAL_SUMMARY_MODEL`, Qwen3-30B-A3B 4-bit, ~17 GB, runs on the GPU) needs a one-time download:
+The top of each summary says who wrote it, e.g. "Written by claude-opus-5-5 through the Anthropic API" or "Written by qwen3 at 127.0.0.1". A summary that fails (no key, the server down, the transcript too long for the model) writes nothing: it is logged and notified, the transcript is kept, and `clara summarize` retries it.
+
+### Providers
+
+**`claude-cli`** runs `claude -p` with `SUMMARY_CLOUD_MODEL` (default `claude-opus-5-5`), with no tools and without your Claude Code settings. Which Claude account it uses is set by `SUMMARY_CLAUDE_CONFIG_DIR`, a Claude Code config folder. With separate work and personal logins (`CLAUDE_CONFIG_DIR="$HOME/.claude-work" claude`, often behind an alias), set the same folder in the config, because Clara doesn't see shell aliases:
+
+```toml
+SUMMARY_CLAUDE_CONFIG_DIR = "~/.claude-work"
+```
+
+Left empty, Clara uses `claude`'s default login. `clara doctor` shows which account summaries will use.
+
+**`anthropic`** calls the Anthropic API directly with Clara's own key, and ignores `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` and other tools' logins. **`openai-compatible`** sends one chat completion to `<base URL>/chat/completions`, e.g.:
+
+```toml
+SUMMARY = "local"
+SUMMARY_LOCAL_PROVIDER = "openai-compatible"
+SUMMARY_LOCAL_BASE_URL = "http://localhost:11434/v1"
+SUMMARY_LOCAL_MODEL = "qwen3:30b"
+```
+
+**API keys never go in `config.toml`** (a key there is an error). Clara reads each from an environment variable, else from the macOS Keychain, where `clara setup` offers to store it (typed into the system's `security` tool, never echoed or written to a file):
+
+| Provider | Variable | Keychain item (service `clara`, account) |
+|---|---|---|
+| `anthropic` | `CLARA_ANTHROPIC_API_KEY` | `anthropic` |
+| cloud `openai-compatible` (optional) | `CLARA_OPENAI_API_KEY` | `openai-compatible` |
+| local `openai-compatible` (optional) | `CLARA_LOCAL_OPENAI_API_KEY` | `openai-compatible-local` |
+
+Summaries started from the menu bar don't see your shell's variables, so use the Keychain for those.
+
+**`mlx`**, the default private provider, runs `SUMMARY_LOCAL_MODEL` (Qwen3-30B-A3B 4-bit, ~17 GB, on the GPU), which needs a one-time download:
 
 ```bash
 ~/.local/share/clara/venv/bin/hf download mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit
 ```
 
-It is fast, but in tests it missed actions and invented some, so private summaries say so at the top. Check them against the transcript. A summary that fails is logged and notified; the transcript is kept either way.
+It is fast, but in tests it missed actions and invented some, so private summaries, whichever local provider wrote them, say so at the top. Check them against the transcript.
+
+### What leaves your Mac
+
+Recording, transcription and speaker recognition never use the network. Audio and voice fingerprints never leave the Mac.
+
+Only a **cloud** summary sends anything, and only to the cloud provider you chose: Anthropic for `claude-cli` and `anthropic`, or the base URL's server for `openai-compatible`. It sends the fixed summary prompt and the call's transcript text, without its front matter, and nothing else. An API key goes only to its own provider.
+
+A call is sent only if it was recorded as cloud (`SUMMARY = "cloud"`, which `clara setup` sets only after showing this and asking, or `--cloud`), or you said yes for that call (`--allow-cloud`, or `y` / **Send anyway**). With no choice made, nothing is sent. `clara doctor` contacts nothing off the Mac either.
 
 ## Config
 
@@ -171,7 +222,7 @@ SUMMARY = "local"
 - **`KEEP_AUDIO = true`**: keeps the WAV files instead of deleting them.
 - **`SILENCE_CHECK_SECONDS`**: how long to wait before warning that a track is still silent: no call audio, or a mic that delivers nothing (default `30`, `0` turns it off).
 - **`DIARIZE = false`**: don't tell the remote speakers apart (everyone is "Others"). `DIARIZATION_MODEL` picks the speaker model.
-- **`SUMMARY`**: `cloud` (default), `local` or `off`; see [Summaries](#summaries). `SUMMARY_MODEL` and `LOCAL_SUMMARY_MODEL` pick the models, and `SUMMARY_CLAUDE_CONFIG_DIR` the Claude account.
+- **`SUMMARY`**: `cloud`, `local` or `off`; not set until you choose (`clara setup`), which means `off`. See [Summaries](#summaries). Each mode that writes a summary has a provider, model and base URL: `SUMMARY_CLOUD_PROVIDER`, `SUMMARY_CLOUD_MODEL`, `SUMMARY_CLOUD_BASE_URL` and `SUMMARY_LOCAL_PROVIDER`, `SUMMARY_LOCAL_MODEL`, `SUMMARY_LOCAL_BASE_URL`; `SUMMARY_CLAUDE_CONFIG_DIR` picks the Claude account for `claude-cli`. Older configs that set `SUMMARY_MODEL` or `LOCAL_SUMMARY_MODEL` stop with the new name to use.
 
 The rules: strings go in quotes; `SWITCH_OUTPUT`, `KEEP_AUDIO` and `DIARIZE` are `true` or `false` (not `1`/`0`); a path may start with `~` for your home folder, but `$HOME` and other variables are not expanded. A key Clara doesn't know, a wrong type or a file that isn't valid TOML stops every `clara` command with a message naming the file and the problem, so a typo is never silently ignored. Environment variables don't override the file.
 
@@ -184,7 +235,7 @@ The rules: strings go in quotes; `SWITCH_OUTPUT`, `KEEP_AUDIO` and `DIARIZE` are
 3. **Detect and transcribe:** Whisper scores the language of every chunk. The language is then chosen per speaker over the whole call: a chunk's vote grows with its length and switching language has a cost, so a one-second "ok" can't flip a Portuguese conversation into English, while one clear English sentence of about 5 s or more does switch. Likely hallucinations (subtitle credits, a "Thank you." over silence, low-confidence text, "Mm-hmm") are dropped and listed in the log.
 4. **Merge:** each speaker's lines are joined into turns, and the turns are ordered by when they start. Someone else's short "ok" no longer cuts your sentence in two.
 5. **Clean up:** the session folder is deleted once the transcript is written. If transcription fails, the audio is kept and retried on the next run, up to 3 times. After that, `clara process` retries it. The log is at `~/Calls/.raw/process.log`.
-6. **Summarize:** unless the call was started with `--no-summary` (or `SUMMARY` is `off`), Claude or the local model writes `<call>.summary.md` from the transcript.
+6. **Summarize:** for a call recorded `cloud` or `local`, that mode's provider writes `<call>.summary.md` from the transcript.
 
 ## Tests
 

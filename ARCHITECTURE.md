@@ -1,6 +1,6 @@
 # Clara — Architecture & Logic
 
-A local-only pipeline for macOS (Apple Silicon). It records calls from any app and turns them into bilingual (EN/PT) Markdown transcripts. Recording, speech detection, language detection and transcription all run on-device, and audio never leaves the machine. The one exception is the optional summary (5.9): by default Claude writes it from the transcript text, and `--private` keeps that local too.
+A local-only pipeline for macOS (Apple Silicon). It records calls from any app and turns them into bilingual (EN/PT) Markdown transcripts. Recording, speech detection, language detection and transcription all run on-device, and audio never leaves the machine. The one exception is the optional cloud summary (5.9): when the user has chosen one, the transcript text goes to the cloud provider they picked. Private summaries stay on the Mac, and nothing is summarised until the user chooses.
 
 This document describes how the current version works, why it was built that way, and where to extend it.
 
@@ -31,6 +31,8 @@ clara/
 ├── transcribe.py   # Python: VAD → per-chunk language detection → Whisper → merge → Markdown
 ├── clara_config.py # every config key and default; reads config.toml for clara, the menu and transcribe.py
 ├── clara_status.py # `clara status`: one status object, printed as text or JSON (4.4.2)
+├── clara_providers.py # the summary providers, API-key lookup, and `--check` for clara doctor (5.9)
+├── clara_setup.py  # `clara setup`: asks how summaries are written and edits config.toml (5.9)
 ├── install.sh      # Homebrew deps, venv, starter config.toml, model warm-up, symlink into ~/.local/bin
 ├── requirements.txt # pinned Python dependencies, installed into the venv
 ├── tests/          # unit tests for the pure logic in transcribe.py (unittest, no audio or model)
@@ -48,6 +50,9 @@ Runtime dependencies:
 | `SwitchAudioSource` | Switches the system output to "Calls Output" on start and restores it on stop |
 | `mlx-whisper` | Whisper inference on the Apple GPU |
 | `silero-vad` (+ PyTorch) | Voice activity detection, used to split audio at pauses |
+| `mlx-lm` | The `mlx` summary provider: a local model in process |
+| `anthropic` (official SDK, pinned) | The `anthropic` summary provider. Imported only when that provider runs |
+| `security` | Reads and stores API keys in the login Keychain (service `clara`) |
 | `pyannote.audio` | Speaker diarization of the call track (`speaker-diarization-community-1`, gated on Hugging Face, downloaded once) |
 | `caffeinate` | Keeps the Mac awake while transcription runs |
 | `osascript` | macOS notifications. The message is passed as an argument (`on run argv` … `item 1 of argv`), never pasted into the script text: a quote would break it, and a call title (for an import, the file's name) would run as AppleScript. The menu's dialogs pass their text the same way |
@@ -55,7 +60,7 @@ Runtime dependencies:
 Installed layout:
 
 ```
-~/.local/share/clara/              # app: clara, clara-menu.sh, record.py, transcribe.py, clara_config.py, clara_status.py, venv/
+~/.local/share/clara/              # app: clara, clara-menu.sh, record.py, transcribe.py, clara_config.py, clara_status.py, clara_providers.py, clara_setup.py, venv/
 ~/.local/bin/clara                 # symlink → app/clara
 ~/.config/clara/config.toml        # config (TOML), see §6
 ~/.config/clara/voices.json        # known voices
@@ -149,16 +154,17 @@ Folder naming: `YYYY-MM-DD_HHMM_<slug>`. The slug is the lowercase title with no
 
 | Command | Behaviour |
 |---|---|
-| `clara start [title]` | Recovers an orphaned session, creates the session folder, switches output, starts the recorder, verifies it's still alive after 1.5 s (otherwise prints the recorder log, rolls back and exits non-zero), notifies, and starts the silence check (4.5). `--private`, `--cloud` and `--no-summary` (anywhere in the arguments) set the summary mode for this call (5.9) |
+| `clara start [title]` | Recovers an orphaned session, creates the session folder, switches output, starts the recorder, verifies it's still alive after 1.5 s (otherwise prints the recorder log, rolls back and exits non-zero), notifies, and starts the silence check (4.5). `--private`, `--cloud` and `--no-summary` (anywhere in the arguments) set the summary mode for this call (5.9). Without one, and while `SUMMARY_CHOSEN` is false, it prints "Summaries are off until you choose: run clara setup." |
 | `clara stop` | Stops the recorder, restores output, writes `ended` and `done`, clears `.current`, starts the background transcriber |
 | `clara status [--json]` | Shows the current recording, its elapsed time and whether any call audio has been captured, plus the number of pending and failed sessions. Built by `clara_status.py`; `--json` prints the same status as one JSON object (4.4.2) |
 | `clara process` | Runs the transcriber in the foreground, including sessions that background runs gave up on |
-| `clara import PATH…` | Imports audio files and folders as sessions (`transcribe.py --import`), prints one line per file and `Imported N, skipped M`, notifies that line, and exits 1 if any file failed. It starts the background transcriber only when no call is recording; otherwise the run started by `clara stop` picks the imports up. Takes `--private`, `--cloud` and `--no-summary` like `clara start` |
+| `clara import PATH…` | Imports audio files and folders as sessions (`transcribe.py --import`), prints one line per file and `Imported N, skipped M`, notifies that line, and exits 1 if any file failed. It starts the background transcriber only when no call is recording; otherwise the run started by `clara stop` picks the imports up. Takes `--private`, `--cloud` and `--no-summary`, and prints the same hint, like `clara start` |
 | `clara name CALL WHO NAME` | Renames a speaker in a transcript and saves their voice (5.4) |
 | `clara voices` | Lists the known voices and how many samples each has |
-| `clara summarize CALL [--private\|--cloud] [--overwrite] [--allow-cloud] [--background]` | Writes `<call>.summary.md` (5.9). Without a mode flag it uses `SUMMARY`, or `cloud` when that is `off`. The checks run in this order: a summary file or a path outside `CALLS_DIR` exits 1; an existing summary without `--overwrite` exits 4 (also in a terminal); a cloud summary of a call recorded `local`, `off` or unknown exits 3 unless `--allow-cloud` is given or you answer `y` to the `[y/N]` question in a terminal. `--background` returns after the checks and writes the summary in a detached process |
+| `clara summarize CALL [--private\|--cloud] [--overwrite] [--allow-cloud] [--background]` | Writes `<call>.summary.md` (5.9). Without a mode flag it uses `SUMMARY`; when that is `off` or not chosen it prints "Choose a summary: add --private (on this Mac) or --cloud." and exits 1 (`transcribe.py` refuses mode `off`). The checks run in this order: a summary file or a path outside `CALLS_DIR` exits 1; an existing summary without `--overwrite` exits 4 (also in a terminal); a cloud summary of a call recorded `local`, `off` or unknown exits 3 unless the cloud slot stays on this Mac, `--allow-cloud` is given, or you answer `y` to the `Send it to <destination> anyway? [y/N]` question in a terminal. `--background` returns after the checks and writes the summary in a detached process |
+| `clara setup` | Asks, in a terminal, for the summary mode and that slot's provider, model and base URL, and sets those keys in `config.toml` (5.9). Exits 1 without a terminal, on a refused consent and on Ctrl-D, changing nothing |
 | `clara devices` | Lists avfoundation audio devices, to find exact names for the config |
-| `clara doctor` | Checks ffmpeg, the capture and mic devices, the Multi-Output Device, the installed transcriber, the Whisper model, the speaker model named by `DIARIZATION_MODEL` (when `DIARIZE` is on) and the summary prerequisites. Exits non-zero if anything is missing |
+| `clara doctor` | Checks ffmpeg, the capture and mic devices, the Multi-Output Device, the installed transcriber, the Whisper model, the speaker model named by `DIARIZATION_MODEL` (when `DIARIZE` is on) and each summary slot's provider through `clara_providers.py --check cloud local` (5.9). Exits non-zero if anything is missing; a summary slot fails it only when `SUMMARY` uses that slot |
 
 Every command except the usage first reads the config (§6). A config error stops it with the message and exit 1 before anything else happens, so a bad config never half-starts a recording. `clara status` skips the bash step and lets `clara_status.py` read the config, so the menu pays for one Python start every 5 s, not two.
 
@@ -166,13 +172,13 @@ Every command except the usage first reads the config (§6). A config error stop
 
 A SwiftBar plugin, linked into SwiftBar's plugin folder as `clara.5s.sh` by `install.sh` (SwiftBar runs it every 5 s). It shows `◯` / `● <elapsed>` / `⚠` from the first line of `clara status` and lists the rest of that output under the menu. Menu items call the script itself with `ask`, `stop`, `import`, `summarize` or `open`.
 
-- **Start** is a submenu with one item per summary mode (`--cloud`, `--private`, `--no-summary`), the config's `SUMMARY` marked as default. Each item passes its flag as `param2`, then shows an AppleScript dialog for the title (Cancel / Start). The flag is always passed explicitly, so the item does what its label says even if the config changes later.
+- **Start** is a submenu with one item per summary mode (`--cloud`, `--private`, `--no-summary`), the config's `SUMMARY` marked as default (so "No summary" while nothing is chosen). The cloud item reads "Cloud summary (<`SUMMARY_CLOUD_LABEL`>)…": "Claude", "Claude API" or the base URL's host. Each item passes its flag as `param2`, then shows an AppleScript dialog for the title (Cancel / Start). The flag is always passed explicitly, so the item does what its label says even if the config changes later.
 - **The recorder must not be SwiftBar's child.** macOS attributes microphone access to the *responsible* app, and SwiftBar has no microphone usage description, so it can never be granted: a recorder started from it gets exact zeros on both tracks (BlackHole is an audio input too). So the plugin writes a one-off LaunchAgent plist (`com.clara.menu.start`, `RunAtLoad`, `AbandonProcessGroup` so the recorder outlives `clara start`), bootstraps it, waits for its exit code and boots it out. A non-zero exit shows `clara start`'s output in an alert.
 - **Stop** runs `clara stop` directly: neither stopping nor transcribing needs the mic.
 - **Import recordings…** is shown in every state. It opens `choose file of type {"public.audio"} with multiple selections allowed` and runs `clara import` directly (no launchd: importing needs no mic). Cancel does nothing; a failure shows the output in an alert.
-- **Summarize a call** is shown in every state, a submenu with **Cloud summary (Claude)…** and **Private summary (on this Mac)…**. Each opens `choose file of type {"net.daringfireball.markdown", "public.plain-text"}` in `CALLS_DIR` and runs `clara summarize <file> --cloud|--private --background` directly (no launchd: no mic, and a private summary just waits on the summary lock). The plugin holds no rules of its own: it maps the exit status to a dialog and re-runs with the flag the dialog adds, keeping earlier ones. Exit 4 → "<call> already has a summary. Replace it?" (Cancel default; Replace adds `--overwrite`). Exit 3 → the CLI's first output line, which says why, plus "Send it to Claude anyway?" (Cancel default; Send anyway adds `--allow-cloud`). The overwrite check comes first, so a private call with a summary picked for a cloud summary gets both dialogs in turn. Any other non-zero status shows the output in an alert, e.g. when a `.summary.md` is picked (the picker can't tell those apart).
+- **Summarize a call** is shown in every state, a submenu with **Cloud summary (<label>)…**, labelled as in Start, and **Private summary (on this Mac)…**. Each opens `choose file of type {"net.daringfireball.markdown", "public.plain-text"}` in `CALLS_DIR` and runs `clara summarize <file> --cloud|--private --background` directly (no launchd: no mic, and a private summary just waits on the summary lock). The plugin holds no rules of its own: it maps the exit status to a dialog and re-runs with the flag the dialog adds, keeping earlier ones. Exit 4 → "<call> already has a summary. Replace it?" (Cancel default; Replace adds `--overwrite`). Exit 3 → the CLI's first output line, which says why and names the destination ("… Send it to Claude (the Anthropic API) anyway?") (Cancel default; Send anyway adds `--allow-cloud`). The overwrite check comes first, so a private call with a summary picked for a cloud summary gets both dialogs in turn. Any other non-zero status shows the output in an alert, e.g. when a `.summary.md` is picked (the picker can't tell those apart).
 - SwiftBar gives plugins a bare `PATH`, so the script sets one with Homebrew's and `~/.local/bin`.
-- **Config.** `CALLS_DIR` and `SUMMARY` come from `clara_config.py --shell`, like in `clara`, so the menu has no defaults of its own. If the config is broken, the menu shows `⚠` with the error and no actions: each would fail with the same message. It runs `clara` from the app folder (`CLARA_APP_DIR`, default `~/.local/share/clara`, which `~/.local/bin/clara` links to), so a test app folder is used end to end; the launchd job gets `CLARA_APP_DIR` and `XDG_CONFIG_HOME` too.
+- **Config.** `CALLS_DIR`, `SUMMARY` and `SUMMARY_CLOUD_LABEL` come from `clara_config.py --shell`, like in `clara`, so the menu has no defaults of its own. If the config is broken, the menu shows `⚠` with the error and no actions: each would fail with the same message. It runs `clara` from the app folder (`CLARA_APP_DIR`, default `~/.local/share/clara`, which `~/.local/bin/clara` links to), so a test app folder is used end to end; the launchd job gets `CLARA_APP_DIR` and `XDG_CONFIG_HOME` too.
 
 ### 4.4.2 JSON output
 
@@ -202,8 +208,8 @@ Reading status never creates, changes or deletes a file and never starts a proce
 | `written` | 0 | `summary`: the summary file's path | Written in the foreground |
 | `started` | 0 | | `--background` passed every check; a notification follows |
 | `exists` | 4 | | A summary exists and `--overwrite` wasn't given (also when one appeared while waiting for the summary lock) |
-| `consent_needed` | 3 | `reason`: the sentence the text prints first; `recorded_mode`: `local`, `off` or `null` | A cloud summary of a call not recorded `cloud`, without `--allow-cloud`. Nothing was sent |
-| `error` | 1 | `message` | CALL is a summary file, outside `CALLS_DIR` or missing, or the model failed (no traceback) |
+| `consent_needed` | 3 | `reason`: the sentence the text prints first; `recorded_mode`: `local`, `off` or `null` | A cloud summary of a call not recorded `cloud`, without `--allow-cloud`, when the cloud slot leaves the Mac. Nothing was sent. `reason` does not name the destination; the text output's question does |
+| `error` | 1 | `message` | No mode (`SUMMARY` off or not chosen and no flag), CALL is a summary file, outside `CALLS_DIR` or missing, or the provider failed (no traceback) |
 
 A config error or an unknown option gives the error object above instead.
 
@@ -348,17 +354,38 @@ The front matter records the session's summary mode (`cloud`, `local` or `off`),
 
 ### 5.9 Summary
 
-After the transcript is written and the session cleaned up, `summarize()` writes `<call>.summary.md` next to it. The mode comes from the session's `summary` file, which `clara start` writes from `SUMMARY` or the flags, so a session retried later keeps the choice made at the start. A call with no speech gets no summary.
+After the transcript is written and the session cleaned up, `summarize()` writes `<call>.summary.md` next to it. The mode comes from the session's `summary` file, which `clara start` writes from `SUMMARY` or the flags, so a session retried later keeps the choice made at the start (and is summarised by whatever provider that slot has when it runs). A call with no speech gets no summary.
+
+**The mode is where the transcript goes; the provider is who writes it.** `cloud`, `local` and `off` keep their meaning in the session file, the front matter, the flags and the consent check. Each mode that writes a summary is a *slot* with its own provider, model and base URL (§6):
+
+| Slot | Providers | Can leave the Mac? |
+|---|---|---|
+| `local` | `mlx` (in process), `openai-compatible` (loopback only) | Never: a non-loopback `SUMMARY_LOCAL_BASE_URL` is a config error, so `--private` keeps its promise whatever is configured |
+| `cloud` | `claude-cli`, `anthropic`, `openai-compatible` | Yes, except `openai-compatible` on a loopback URL, which counts as local and is never asked about |
+
+Keeping the consent value separate from the backend is the point: "cloud" can now mean several destinations, so everything that tells the user where a transcript goes (the consent question, setup, the menu) asks `clara_config.destination()` / `cloud_label()` rather than saying "Claude".
+
+**What is sent.** Every provider gets `SUMMARY_PROMPT` followed by the transcript without its front matter (5.7), as one user message, and nothing else: no audio, no voice embeddings, no other transcript. The title comes from the `# <title>` line. A key goes only to its own provider.
+
+**The providers** (`clara_providers.py`; stdlib at import, `anthropic` and `mlx_lm` imported inside their functions, so `doctor` and `setup` start fast):
+
+- **`claude-cli`:** `claude -p --model SUMMARY_CLOUD_MODEL` with `--tools ""`, `--setting-sources ""`, `--strict-mcp-config` and `--no-session-persistence`, run from `CALLS_DIR` with `CLAUDE_CONFIG_DIR` set to `SUMMARY_CLAUDE_CONFIG_DIR` when given, which picks the account. A pure text completion: your Claude Code hooks, plugins, MCP servers and project files are not loaded, and no session is saved.
+- **`anthropic`:** the official SDK (Anthropic's guidance for Python: it handles retries on 429/5xx/529, typed errors and streaming). `Anthropic(api_key=<Clara's key>, base_url="https://api.anthropic.com", timeout=900, max_retries=2)`, after removing every `ANTHROPIC_*` variable from the process environment: the SDK would otherwise read `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS` and login profiles from other tools. One streamed `beta.messages.stream` request (an ~60k-token input risks HTTP timeouts otherwise) with `max_tokens=16000` and `output_config.effort = "high"` (the next steps are what people act on; Opus 5.5 defaults to `medium`). For models that support it, `fallbacks: "default"` with beta `server-side-fallback-2026-07-01`: a declined request is retried by another Anthropic model inside the same call, so the destination is unchanged. `stop_reason` is checked first: `refusal` and `max_tokens` fail the summary, so nothing truncated is written. The attribution uses `response.model`, the model that actually answered. Errors map to one message each: refused key, busy (rate limit, overloaded, 5xx after retries), transcript too long for the model, unreachable.
+- **`openai-compatible`:** `urllib`, no second SDK. `POST <base>/chat/completions` with `{"model", "messages": [one user message]}`, 900 s timeout, `Authorization: Bearer` only when that slot has a key; the reply is `choices[0].message.content`. Redirects are not followed (they would carry the key and the transcript to another host), and a loopback URL is opened with no proxy, so `HTTP_PROXY` or the system proxy can't take a private transcript off the Mac. An HTTP error reports the status and the first 300 characters of the body; a connection error names the address.
+- **`mlx`:** `mlx_lm` with `SUMMARY_LOCAL_MODEL`, loaded only when needed, in the transcriber's process. No network.
+
+**Keys** come from the environment, else the Keychain (§6), never from `config.toml` or an argument list. `clara setup` stores one with `security add-generic-password -U -s clara -a <account> -w`, `-w` last with no value, so `security` itself prompts without echo and the key never passes through Clara or the shell history.
+
+**Attribution.** The summary starts with `# <title> — summary` and "Written by <who> from [the transcript](<call>.md).", where `<who>` comes from the provider: "<model> through the claude CLI", "<response.model> through the Anthropic API", "<model> at <host>", or "the local model <name> with MLX on this Mac". Every `local` summary, whichever provider wrote it, then carries "⚠️ Local models can miss or invent actions: check against the transcript."
+
+**Choosing (`clara setup`, `clara_setup.py`).** `SUMMARY` defaults to `off`, and the starter template has it commented out, so a new user's first transcript never leaves the machine unless they chose that. Setup asks for the mode, then that slot's provider, model (the current one, or the key's default when it fits, offered for Enter) and base URL (re-asked until valid; a non-loopback URL is refused for the local slot). For a cloud slot that leaves the Mac it shows what is sent (the prompt and each cloud call's transcript) and where, and asks `Send every call recorded as cloud there? [y/N]`; only `y` saves. Then it offers to store a missing key. TOML has no writer in the standard library, and rewriting would drop the user's comments, so it edits lines: the first top-level `KEY = …`, else a commented `# KEY = …`, else a new line; every other line stays byte for byte. The result is parsed with `clara_config.parse()` and written atomically (temp file, `os.replace`). Refusing, Ctrl-D or no terminal change nothing and exit 1; `install.sh` runs it only in a terminal and only while `SUMMARY_CHOSEN` is false, ignoring its exit status.
 
 - **One prompt** (`SUMMARY_PROMPT`) asks for three Markdown sections: a summary (5–8 bullets), next steps per person with timestamps (plus "Unassigned"), and references to look up. Only agreed actions count, URLs are never invented, and unclear things are flagged instead of guessed.
-- **cloud:** `claude -p --model SUMMARY_MODEL` with `--tools ""`, `--setting-sources ""`, `--strict-mcp-config` and `--no-session-persistence`, run from `CALLS_DIR` with `CLAUDE_CONFIG_DIR` set to `SUMMARY_CLAUDE_CONFIG_DIR` when given, which picks the account. It is a pure text completion: your Claude Code hooks, plugins, MCP servers and project files are not loaded, and no session is saved. The transcript text goes to Anthropic.
-- **local:** `mlx_lm` with `LOCAL_SUMMARY_MODEL`, loaded only when needed. The summary file then starts with a warning to check it against the transcript.
-- **Separate file:** the transcript is never edited by this step. The header names the model that wrote it, and the file is written atomically. `clara name` reminds you to re-run it with `--overwrite`, because a summary written before naming says "Speaker N".
-- **Front matter is not sent.** `summarize()` sends `SUMMARY_PROMPT` plus the transcript without its front matter (5.7), and takes the title from the `# <title>` line.
-- **On demand (`clara summarize`)** checks before anything runs. It accepts only transcripts in `CALLS_DIR` (not `*.summary.md`, which used to be summarised into `*.summary.summary.md`). An existing summary is kept unless `--overwrite` is given (exit 4): a summary may already have been read or shared, and a re-run, especially a local one, isn't necessarily better. Then, for a cloud summary, the **recorded mode** is looked up: the front matter, else `.raw/<stem>/summary`, else unknown. The stem is matched exactly, because a `-2` suffix may be part of a real title. Unless it is `cloud`, the transcript is sent only with `--allow-cloud` or a `y` in a terminal; otherwise it prints why ("recorded as private", "with no summary", or "Clara doesn't know how this call was recorded") and exits 3. A local summary is never checked. The exit codes (1 error, 3 consent, 4 overwrite) let the menu map each to its own dialog. `summarize_call` decides one outcome and prints it either as these sentences or, with `--json`, as one JSON object (4.4.2); with `--json` it never asks the `[y/N]` question, even in a terminal, and a missing consent comes back as `consent_needed`.
-- **`--background`** does all of that synchronously, then re-launches `transcribe.py --summarize <stem> <mode> --allow-cloud --detached [--overwrite]` with `start_new_session`, output appended to `process.log`, and returns 0. The child notifies "Summary written: <title>" or "Summary failed: <title> (see process.log)". Checking before forking means a refusal reaches the menu at once.
-- **One at a time.** `summarize()` holds a blocking `flock` on `.raw/.summary.lock` around the model call, for on-demand and automatic summaries alike, so two local models are never loaded together. A run that has to wait logs "Waiting for another summary to finish". flock isn't FIFO, but only overlap matters. After taking the lock, a run without `--overwrite` checks again for a summary: two queued runs of the same call both pass the up-front check, so the second would otherwise replace the first. It then writes nothing and notifies "Summary already exists: <title>".
-- **Failure** is logged and notified (`clara summarize` retries). It never fails the session.
+- **Separate file:** the transcript is never edited by this step, and the file is written atomically. `clara name` reminds you to re-run it with `--overwrite`, because a summary written before naming says "Speaker N".
+- **On demand (`clara summarize`)** checks before anything runs. Without a mode it refuses when `SUMMARY` is `off` or not chosen: with `off` as the default, "use cloud when off" would quietly send a user who never chose anything to the cloud slot. It accepts only transcripts in `CALLS_DIR` (not `*.summary.md`, which used to be summarised into `*.summary.summary.md`). An existing summary is kept unless `--overwrite` is given (exit 4): a summary may already have been read or shared, and a re-run, especially a local one, isn't necessarily better. Then, for a cloud summary whose slot leaves the Mac, the **recorded mode** is looked up: the front matter, else `.raw/<stem>/summary`, else unknown. The stem is matched exactly, because a `-2` suffix may be part of a real title. Unless it is `cloud`, the transcript is sent only with `--allow-cloud` or a `y` to `<reason> Send it to <destination> anyway? [y/N]` in a terminal; otherwise it prints why ("recorded as private", "with no summary", or "Clara doesn't know how this call was recorded") and the destination, and exits 3. A local summary, and a cloud slot on this Mac, are never checked. The exit codes (1 error, 3 consent, 4 overwrite) let the menu map each to its own dialog. `summarize_call` decides one outcome and prints it either as these sentences or, with `--json`, as one JSON object (4.4.2); with `--json` it never asks the `[y/N]` question, even in a terminal, and a missing consent comes back as `consent_needed`.
+- **`--background`** does all of that synchronously, then re-launches `transcribe.py --summarize <stem> <mode> --allow-cloud --detached [--overwrite]` with `start_new_session`, output appended to `process.log`, and returns 0. The child notifies "Summary written: <title>" or "Summary failed: <title> (see process.log)". Checking before forking means a refusal reaches the menu at once. The child has no shell environment, so its key comes from the Keychain.
+- **One at a time.** `summarize()` holds a blocking `flock` on `.raw/.summary.lock` around the provider call, for on-demand and automatic summaries alike, so two local models are never loaded together. A run that has to wait logs "Waiting for another summary to finish". flock isn't FIFO, but only overlap matters. After taking the lock, a run without `--overwrite` checks again for a summary: two queued runs of the same call both pass the up-front check, so the second would otherwise replace the first. It then writes nothing and notifies "Summary already exists: <title>".
+- **Failure** (`ProviderError`: no key, refused key, busy after retries, timeout, unreachable server, too long for the model, declined) writes no summary file; a long transcript is never cut short and retried. Automatic: logged and notified (`clara summarize` retries), and it never fails the session. On demand: "Summary failed: <why>. No summary was written." and exit 1, or the `error` outcome with `--json`.
 
 Model choice, compared on two real calls (a 46-min bilingual stand-up and a 1:1): Opus got the owners of actions right and flagged what was unclear. Sonnet was close, but gave one action to the wrong person. Haiku dropped actions. The local Qwen3-30B-A3B missed the main topic and an action for "Me", and invented actions. It runs in 10–30 s.
 
@@ -377,8 +404,25 @@ Rules, all checked before a command does anything:
 
 - No file: every default applies. Only `XDG_CONFIG_HOME` is read from the environment; `CALLS_DIR=… clara …` changes nothing.
 - An old bash `config` with no `config.toml` beside it stops every command with a message naming both files. The old file is never opened, converted or deleted. With both present, `config.toml` is read and `config` ignored.
-- Invalid TOML, an unknown key (with "did you mean" for a near miss, matched case-insensitively), a value of the wrong type, `0`/`1` for a switch, a negative `SILENCE_CHECK_SECONDS` or an unknown `SUMMARY` mode all stop with `clara: <file>: <problem>` and exit 1.
-- A value that is `~` or starts with `~/` gets the home folder, in the path-like keys only (`CALLS_DIR`, `VOICES_FILE`, `SUMMARY_CLAUDE_CONFIG_DIR` and the three model keys, which accept a local folder). Nothing else is expanded: `$HOME` stays literal.
+- Invalid TOML, an unknown key (with "did you mean" for a near miss, matched case-insensitively), a value of the wrong type, `0`/`1` for a switch, a negative `SILENCE_CHECK_SECONDS`, an unknown `SUMMARY` mode or a provider outside its slot's list all stop with `clara: <file>: <problem>` and exit 1.
+- The two keys from before the summary slots, `SUMMARY_MODEL` and `LOCAL_SUMMARY_MODEL`, stop with "was renamed to" and the new name.
+- Any key ending in `_API_KEY` or `_TOKEN` stops with a message saying keys go in the Keychain (`clara setup`) or a `CLARA_*` variable. The value is never echoed. Keys are credentials, not settings, so they never sit in a file a user might share or commit.
+- A provider's base URL must be an `http` or `https` URL, and is required when that slot is `openai-compatible`. `SUMMARY_LOCAL_BASE_URL` must also be on this Mac.
+- A value that is `~` or starts with `~/` gets the home folder, in the path-like keys only (`CALLS_DIR`, `VOICES_FILE`, `SUMMARY_CLAUDE_CONFIG_DIR` and the three model keys `MODEL`, `DIARIZATION_MODEL` and `SUMMARY_LOCAL_MODEL`, which accept a local folder). Nothing else is expanded: `$HOME` stays literal.
+
+**The loopback rule.** "On this Mac" is decided by parsing the URL, never by DNS: `urlsplit(url).hostname` must be `localhost`, `127.0.0.1` or `::1`. So `localhost.example.com` and `192.168.1.5` are remote. The same function (`is_loopback`) checks the local slot, decides whether the cloud slot leaves the Mac, and limits what `clara doctor` may contact. Clara trusts a loopback server: if it forwards requests elsewhere, that is the user's own setup.
+
+**Derived values.** `load()` adds `SUMMARY_CHOSEN`: whether `config.toml` sets `SUMMARY` at all. The default stays `off`, and the starter template has `SUMMARY` commented out, so a fresh install has not chosen; writing `SUMMARY = "off"` by hand counts as a choice. Three pure helpers answer questions about the cloud slot for the CLI, the menu, setup and the transcriber: `leaves_mac()` (false only for `openai-compatible` on a loopback URL), `destination()` (for the consent question: "Anthropic (Claude, through the claude CLI)", "Claude (the Anthropic API)" or the base URL's host) and `cloud_label()` (for the menu: "Claude", "Claude API" or the host). `--shell` prints `SUMMARY_CHOSEN` and `SUMMARY_CLOUD_LABEL` after the keys.
+
+**Where API keys come from.** Never from `config.toml`. `clara_providers.py` reads a key from the environment, else from the login Keychain with `security find-generic-password -s clara -a <account> -w`:
+
+| Slot and provider | Environment variable | Keychain account (service `clara`) | Needed |
+|---|---|---|---|
+| cloud, `anthropic` | `CLARA_ANTHROPIC_API_KEY` | `anthropic` | yes |
+| cloud, `openai-compatible` | `CLARA_OPENAI_API_KEY` | `openai-compatible` | only if the server asks for one |
+| local, `openai-compatible` | `CLARA_LOCAL_OPENAI_API_KEY` | `openai-compatible-local` | only if the server asks for one |
+
+The `CLARA_` prefix means a key exported for another tool (`ANTHROPIC_API_KEY`) is never picked up by accident. Runs started from the menu have no shell environment, so the Keychain is what works there; items written by `security` are read back by `security` without a dialog.
 
 | Key | Default | Type | Used by | Notes |
 |---|---|---|---|---|
@@ -395,10 +439,14 @@ Rules, all checked before a command does anything:
 | `DIARIZE` | `true` | bool | py, doctor | Diarize the call track. `false` labels every remote speaker "Others" |
 | `DIARIZATION_MODEL` | `pyannote/speaker-diarization-community-1` | path | py, doctor | pyannote pipeline. `clara doctor` checks its cache folder |
 | `VOICES_FILE` | `voices.json` next to `config.toml` | path | py | Known voices. Commented out in the starter config |
-| `SUMMARY` | `cloud` | `cloud`, `local` or `off` | both | Overridden per call by `clara start` flags (5.9) |
-| `SUMMARY_MODEL` | `claude-opus-5-5` | string | py | Claude model for cloud summaries |
-| `SUMMARY_CLAUDE_CONFIG_DIR` | empty | path | both | Claude account for cloud summaries: passed to `claude` as `CLAUDE_CONFIG_DIR`. Empty uses `claude`'s default login. `clara doctor` checks it with `claude auth status` |
-| `LOCAL_SUMMARY_MODEL` | `mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit` | path | py, doctor | MLX model for private summaries |
+| `SUMMARY` | `off` (not chosen) | `cloud`, `local` or `off` | both | Overridden per call by `clara start` flags (5.9). Commented out in the starter config; `clara setup` sets it |
+| `SUMMARY_CLOUD_PROVIDER` | `claude-cli` | `claude-cli`, `anthropic` or `openai-compatible` | py, menu, doctor | Who writes `cloud` summaries (5.9) |
+| `SUMMARY_CLOUD_MODEL` | `claude-opus-5-5` | string | py | The cloud slot's model; for `openai-compatible`, the server's model name |
+| `SUMMARY_CLOUD_BASE_URL` | empty | string | py, menu, doctor | `openai-compatible` only (required then), e.g. `https://llm.example.com/v1` |
+| `SUMMARY_CLAUDE_CONFIG_DIR` | empty | path | py, doctor | `claude-cli` only: the Claude account, passed to `claude` as `CLAUDE_CONFIG_DIR`. Empty uses `claude`'s default login. `clara doctor` checks it with `claude auth status` |
+| `SUMMARY_LOCAL_PROVIDER` | `mlx` | `mlx` or `openai-compatible` | py, doctor | Who writes `local` (private) summaries |
+| `SUMMARY_LOCAL_MODEL` | `mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit` | path | py, doctor | The local slot's model: an MLX model (Hugging Face name or folder), or the local server's model name |
+| `SUMMARY_LOCAL_BASE_URL` | empty | string | py, doctor | `openai-compatible` only (required then), and only on this Mac, e.g. `http://localhost:11434/v1` |
 
 Tuning constants in `transcribe.py`: `MIN_VOTE_SECONDS=2`, `FULL_VOTE_SECONDS=6`, `SWITCH_COST=1.5`, `MAX_CHUNK_SECONDS=28`, `MERGE_GAP_SECONDS=1.5`, `MAX_TURN_SECONDS=60`, `MIN_PIECE_SECONDS=0.5`, `MIN_VOICE_SIMILARITY=0.7`, `BLEED_RATIO=0.15`, `MIN_AVG_LOGPROB=-1.5`, `MAX_ATTEMPTS=3`, the hallucination lists, plus the VAD parameters in `speech_chunks()`. The language and filter values were tuned on real recordings kept with `KEEP_AUDIO = true`.
 

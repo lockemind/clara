@@ -3,5 +3,6 @@ silero-vad==6.2.3
 pyannote.audio==4.0.7
 sounddevice==0.5.6     # recording (clara start)
 mlx-lm==0.32.2          # local summaries (clara start --private)
+anthropic==1.17.0       # cloud summaries through the Anthropic API (SUMMARY_CLOUD_PROVIDER = "anthropic")
 # numpy is left to the resolver: mlx-whisper (via numba) and torch constrain it
 numpy

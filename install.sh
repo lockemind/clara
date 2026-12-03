@@ -16,7 +16,8 @@ brew list --cask blackhole-2ch >/dev/null 2>&1 || brew install --cask blackhole-
 
 echo "→ App files"
 mkdir -p "$APP_DIR" "$BIN_DIR" "$CONF_DIR"
-cp "$HERE/transcribe.py" "$HERE/record.py" "$HERE/clara_config.py" "$HERE/clara_status.py" "$HERE/clara" "$HERE/clara-menu.sh" "$APP_DIR/"
+cp "$HERE/transcribe.py" "$HERE/record.py" "$HERE/clara_config.py" "$HERE/clara_status.py" \
+   "$HERE/clara_providers.py" "$HERE/clara_setup.py" "$HERE/clara" "$HERE/clara-menu.sh" "$APP_DIR/"
 chmod +x "$APP_DIR/clara" "$APP_DIR/clara-menu.sh"
 ln -sf "$APP_DIR/clara" "$BIN_DIR/clara"
 
@@ -34,7 +35,8 @@ PY="$(brew --prefix python@3.12)/bin/python3.12"
 "$APP_DIR/venv/bin/pip" install --quiet --upgrade pip
 "$APP_DIR/venv/bin/pip" install --quiet -r "$HERE/requirements.txt"
 
-# The starter config.toml comes from clara_config.py, so it lists every key with its default.
+# The starter config.toml comes from clara_config.py, so it lists every key with its default,
+# SUMMARY commented out: no summary is chosen until clara setup (below) or the user sets it.
 # An old bash config is never converted or touched: the settings are moved by hand (README, "Config").
 OLD_CONFIG=0
 if [[ ! -f "$CONF_DIR/config.toml" ]]; then
@@ -53,6 +55,16 @@ else
   echo "→ Downloading the Whisper model (~3 GB, one time only — after this everything runs offline)"
   "$APP_DIR/venv/bin/python" "$APP_DIR/transcribe.py" --warmup \
     || echo "  (Transcription works without it; speakers on the call are then all \"Others\".)"
+fi
+
+# The summary choice: only in a terminal, and only until one is made. A refused or cancelled
+# setup leaves summaries off and doesn't fail the install.
+if [[ "$OLD_CONFIG" == 0 && -t 0 ]]; then
+  CHOSEN=$("$APP_DIR/venv/bin/python" "$APP_DIR/clara_config.py" --shell 2>/dev/null | sed -n 's/^SUMMARY_CHOSEN=//p')
+  if [[ "$CHOSEN" == false ]]; then
+    echo "→ Summaries"
+    "$APP_DIR/clara" setup || echo "  Summaries stay off; choose later with: clara setup"
+  fi
 fi
 
 case ":$PATH:" in *":$BIN_DIR:"*) ;; *)

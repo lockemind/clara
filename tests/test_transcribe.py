@@ -29,6 +29,27 @@ def seg(text, no_speech_prob=0.0, compression_ratio=1.0):
     return {"text": text, "no_speech_prob": no_speech_prob, "compression_ratio": compression_ratio}
 
 
+BY = {"cloud": "claude-opus-5-5 through the claude CLI",
+      "local": "the local model Qwen3-30B-A3B-Instruct-2507-4bit with MLX on this Mac"}
+
+
+def providers(cloud="cloud", local="local", cloud_by=BY["cloud"], local_by=BY["local"]):
+    """Patch clara_providers.ask with one stub per slot: (patcher, cloud, local). Each stub gets the
+    prompt; `cloud`/`local` is its reply text, or a dict of Mock settings (e.g. side_effect)."""
+    stubs = {}
+    for slot, reply, by in (("cloud", cloud, cloud_by), ("local", local, local_by)):
+        settings = reply if isinstance(reply, dict) else {"return_value": tr.clara_providers.Reply(reply, by)}
+        stubs[slot] = mock.Mock(**settings)
+    patcher = mock.patch.object(tr.clara_providers, "ask",
+                                side_effect=lambda slot, values, prompt: stubs[slot](prompt))
+    return patcher, stubs["cloud"], stubs["local"]
+
+
+def cloud_slot(text):
+    """Patch transcribe's CONFIG with a cloud slot from config.toml `text`."""
+    return mock.patch.object(tr, "CONFIG", tr.clara_config.parse(text, Path("/tmp/clara/config.toml")))
+
+
 class TranscriberConfigTest(unittest.TestCase):
     """The transcriber reads config.toml itself; clara passes it nothing."""
 
@@ -293,9 +314,9 @@ class SummarizeTest(unittest.TestCase):
         self.transcript = Path(tmp.name) / "call.md"
         self.transcript.write_text("# stand-up\n\n**[00:01] Me** (en): Hi.  \n")
 
-    def summarize(self, mode, reply="## Summary\n- Hi."):
-        with mock.patch.object(tr, "ask_claude", return_value=reply) as claude, \
-                mock.patch.object(tr, "ask_local", return_value=reply) as local:
+    def summarize(self, mode, reply="## Summary\n- Hi.", **by):
+        patcher, claude, local = providers(reply, reply, **by)
+        with patcher:
             out = tr.summarize(self.transcript, mode)
         return out, claude, local
 
@@ -305,7 +326,8 @@ class SummarizeTest(unittest.TestCase):
         self.assertTrue(claude.call_args.args[0].endswith(self.transcript.read_text()))
         local.assert_not_called()
         text = out.read_text()
-        self.assertTrue(text.startswith(f"# stand-up — summary\n\nWritten by {tr.SUMMARY_MODEL} from [the transcript](call.md).\n\n## Summary"))
+        self.assertTrue(text.startswith("# stand-up — summary\n\nWritten by claude-opus-5-5 through the claude CLI "
+                                        "from [the transcript](call.md).\n\n## Summary"))
         self.assertNotIn("⚠️", text)
         self.assertEqual(self.transcript.read_text(), "# stand-up\n\n**[00:01] Me** (en): Hi.  \n")
 
@@ -315,14 +337,42 @@ class SummarizeTest(unittest.TestCase):
         local.assert_called_once()
         self.assertIn("⚠️ Local models", out.read_text())
 
-    def test_claude_runs_with_the_configured_account(self):
-        done = mock.Mock(returncode=0, stdout="## Summary\n- Hi.", stderr="")
-        for configured, expected in (("/x/.claude-work", "/x/.claude-work"), ("", "/inherited")):
-            with mock.patch.object(tr, "SUMMARY_CLAUDE_CONFIG_DIR", configured), \
-                    mock.patch.dict(tr.os.environ, {"CLAUDE_CONFIG_DIR": "/inherited"}), \
-                    mock.patch.object(tr.subprocess, "run", return_value=done) as run:
-                tr.ask_claude("prompt")
-            self.assertEqual(run.call_args.kwargs["env"]["CLAUDE_CONFIG_DIR"], expected)
+    def test_the_attribution_line_names_the_provider(self):
+        cases = {  # (mode, what the provider says wrote it) -> the line
+            ("cloud", "claude-opus-5-5 through the claude CLI"):
+                "Written by claude-opus-5-5 through the claude CLI from [the transcript](call.md).",
+            ("cloud", "claude-opus-4-8 through the Anthropic API"):
+                "Written by claude-opus-4-8 through the Anthropic API from [the transcript](call.md).",
+            ("cloud", "m1 at llm.example.com"): "Written by m1 at llm.example.com from [the transcript](call.md).",
+            ("local", "the local model Qwen3 with MLX on this Mac"):
+                "Written by the local model Qwen3 with MLX on this Mac from [the transcript](call.md).",
+        }
+        for (mode, by), line in cases.items():
+            with self.subTest(by=by):
+                out, _, _ = self.summarize(mode, cloud_by=by, local_by=by)
+                self.assertEqual(out.read_text().splitlines()[2], line)
+
+    def test_a_local_server_summary_carries_the_warning_too(self):
+        out, claude, local = self.summarize("local", local_by="m1 at 127.0.0.1")
+        claude.assert_not_called()
+        lines = out.read_text().splitlines()
+        self.assertEqual(lines[2], "Written by m1 at 127.0.0.1 from [the transcript](call.md).")
+        self.assertEqual(lines[4], "> ⚠️ Local models can miss or invent actions: check against the transcript.")
+
+    def test_the_slot_and_config_reach_the_provider(self):
+        with mock.patch.object(tr.clara_providers, "ask", return_value=tr.clara_providers.Reply("x", "y")) as ask:
+            tr.summarize(self.transcript, "local")
+        self.assertEqual(ask.call_args.args[:2], ("local", tr.CONFIG))
+        self.assertEqual(ask.call_args.args[2], tr.SUMMARY_PROMPT + self.transcript.read_text())
+
+    def test_a_failed_provider_writes_nothing(self):
+        for error in (tr.clara_providers.ProviderError("no key for the Anthropic API: set CLARA_ANTHROPIC_API_KEY"),
+                      tr.clara_providers.ProviderError("couldn't reach the server at http://localhost:11434/v1")):
+            with self.subTest(error=str(error)):
+                patcher, _, _ = providers(cloud={"side_effect": error}, local={"side_effect": error})
+                with patcher, self.assertRaises(tr.clara_providers.ProviderError):
+                    tr.summarize(self.transcript, "cloud")
+                self.assertFalse(tr.summary_path(self.transcript).exists())
 
     def test_a_rerun_with_overwrite_replaces_the_summary(self):
         self.summarize("cloud", "first")
@@ -409,15 +459,15 @@ class SummarizeCallTest(unittest.TestCase):
         front = f"---\nsummary: {mode}\n---\n" if mode else ""
         (self.calls / f"{call}.md").write_text(f"{front}# stand-up\n\n**[00:01] Me** (en): Hi.  \n")
 
-    def run_call(self, *args, tty=False, answer="", **kwargs):
-        with mock.patch.object(tr, "ask_claude", return_value="cloud") as claude, \
-                mock.patch.object(tr, "ask_local", return_value="local") as local, \
+    def run_call(self, *args, tty=False, answer="", cloud="cloud", local="local", **kwargs):
+        patcher, claude, local = providers(cloud, local)
+        with patcher, \
                 mock.patch.object(tr.sys.stdin, "isatty", return_value=tty), \
-                mock.patch("builtins.input", return_value=answer), \
+                mock.patch("builtins.input", return_value=answer) as asked, \
                 mock.patch.object(tr.subprocess, "Popen") as popen, \
                 mock.patch("builtins.print") as printed:
             rc = tr.summarize_call(*args, **kwargs)
-        self.claude, self.local, self.popen = claude, local, popen
+        self.claude, self.local, self.popen, self.asked = claude, local, popen, asked
         self.output = "\n".join(" ".join(map(str, c.args)) for c in printed.call_args_list)
         return rc
 
@@ -508,12 +558,69 @@ class SummarizeCallTest(unittest.TestCase):
         self.popen.assert_not_called()
 
     def test_the_detached_run_notifies(self):
-        with mock.patch.object(tr, "notify") as notify, mock.patch.object(tr, "log"):
+        with mock.patch.object(tr, "notify") as notify, mock.patch.object(tr, "log") as log:
             self.run_call("call", "local", allow_cloud=True, detached=True)
             notify.assert_called_with("Summary written: stand-up")
-            with mock.patch.object(tr, "ask_local", side_effect=RuntimeError("oom")):
-                self.assertEqual(tr.summarize_call("call", "local", overwrite=True, detached=True), 1)
+            failed = tr.clara_providers.ProviderError("couldn't reach the server at http://localhost:11434/v1")
+            rc = self.run_call("call", "local", overwrite=True, detached=True, local={"side_effect": failed})
+            self.assertEqual(rc, 1)
             notify.assert_called_with("Summary failed: stand-up (see process.log)")
+            log.assert_any_call("  summary failed: couldn't reach the server at http://localhost:11434/v1")
+        self.assertIn("local", (self.calls / "call.summary.md").read_text())  # the first one, kept
+
+    def test_no_mode_chosen_anywhere(self):
+        for tty in (False, True):
+            self.assertEqual(self.run_call("call", "off", tty=tty), 1)
+            self.assertEqual(self.output, "Choose a summary: add --private (on this Mac) or --cloud.")
+            self.claude.assert_not_called()
+            self.local.assert_not_called()
+        self.assertFalse((self.calls / "call.summary.md").exists())
+
+    def test_a_call_recorded_with_no_summary_can_be_sent_to_the_cloud(self):
+        self.write("standup", "off")
+        self.assertEqual(self.run_call("standup", "cloud", allow_cloud=True), 0)
+        self.claude.assert_called_once()
+
+    def test_a_provider_failure_in_the_foreground(self):
+        for error in ("no key for the Anthropic API: set CLARA_ANTHROPIC_API_KEY, or run clara setup to store it "
+                      "in the Keychain", "couldn't reach the server at http://localhost:11434/v1 (Connection refused)"):
+            with self.subTest(error=error):
+                failed = tr.clara_providers.ProviderError(error)
+                rc = self.run_call("call", "cloud", allow_cloud=True, cloud={"side_effect": failed})
+                self.assertEqual(rc, 1)
+                self.assertIn(f"Summary failed: {error}. No summary was written.", self.output)
+                self.assertFalse((self.calls / "call.summary.md").exists())
+                self.assertTrue((self.calls / "call.md").exists())
+
+    def test_private_call_in_a_terminal_names_the_destination(self):
+        with cloud_slot('SUMMARY_CLOUD_PROVIDER = "anthropic"\n'):
+            self.assertNotEqual(self.run_call("call", "cloud", tty=True, answer=""), 0)
+        self.assertEqual(self.asked.call_args.args[0],
+                         "This call was recorded as private. Send it to Claude (the Anthropic API) anyway? [y/N] ")
+        self.assertEqual(self.output, "Nothing was sent.")
+        self.claude.assert_not_called()
+
+    def test_private_call_without_a_terminal_names_the_host(self):
+        with cloud_slot('SUMMARY_CLOUD_PROVIDER = "openai-compatible"\n'
+                        'SUMMARY_CLOUD_BASE_URL = "https://llm.example.com/v1"\n'):
+            self.assertEqual(self.run_call("call", "cloud"), 3)
+        self.assertEqual(self.output, "This call was recorded as private. Send it to llm.example.com anyway?\n"
+                                      "Nothing was sent. To send it, add --allow-cloud.")
+        self.claude.assert_not_called()
+
+    def test_a_cloud_slot_on_this_mac_is_never_checked(self):
+        for recorded in ("local", "off", None):
+            with self.subTest(recorded=recorded), cloud_slot(
+                    'SUMMARY_CLOUD_PROVIDER = "openai-compatible"\nSUMMARY_CLOUD_BASE_URL = "http://localhost:8080/v1"\n'):
+                self.write("call", recorded)
+                (self.calls / "call.summary.md").unlink(missing_ok=True)
+                self.assertEqual(self.run_call("call", "cloud", tty=False), 0)
+                self.claude.assert_called_once()
+                self.asked.assert_not_called()
+
+    def test_the_default_cloud_slot_names_the_claude_cli(self):
+        self.assertEqual(self.run_call("call", "cloud"), 3)
+        self.assertIn("Send it to Anthropic (Claude, through the claude CLI) anyway?", self.output)
 
 
 class HallucinationTest(unittest.TestCase):
@@ -789,8 +896,8 @@ class SummarizeJsonTest(SummarizeCallTest):
 
     def run_json(self, *args, ask_local=None, **kwargs):
         prints = []
-        with mock.patch.object(tr, "ask_claude", return_value="cloud") as claude, \
-                mock.patch.object(tr, "ask_local", **(ask_local or {"return_value": "local"})) as local, \
+        patcher, claude, local = providers(local=ask_local or "local")
+        with patcher, \
                 mock.patch.object(tr.sys.stdin, "isatty", return_value=kwargs.pop("tty", False)), \
                 mock.patch("builtins.input", return_value="y") as asked, \
                 mock.patch.object(tr.subprocess, "Popen") as popen, \
@@ -854,6 +961,19 @@ class SummarizeJsonTest(SummarizeCallTest):
         rc, obj = self.run_json("call", "cloud", allow_cloud=True)
         self.assertEqual((rc, obj["outcome"]), (0, "written"))
         self.claude.assert_called_once()
+
+    def test_no_mode_chosen(self):
+        rc, obj = self.run_json("call", "off")
+        self.assertEqual((rc, obj), (1, {"schema": 1, "outcome": "error", "mode": "off", "call": None,
+                                         "message": "Choose a summary: add --private (on this Mac) or --cloud."}))
+        self.local.assert_not_called()
+
+    def test_a_provider_failure_is_an_error_outcome(self):
+        failed = {"side_effect": tr.clara_providers.ProviderError("couldn't reach the server at http://localhost:11434/v1")}
+        rc, obj = self.run_json("call", "local", ask_local=failed)
+        self.assertEqual((rc, obj["outcome"]), (1, "error"))
+        self.assertEqual(obj["message"], "summary failed: couldn't reach the server at http://localhost:11434/v1")
+        self.assertFalse((self.calls / "call.summary.md").exists())
 
 
 class NotifyTest(unittest.TestCase):

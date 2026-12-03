@@ -14,8 +14,15 @@ import shlex
 import sys
 import tomllib
 from pathlib import Path
+from urllib.parse import urlsplit
 
 SUMMARY_MODES = ("cloud", "local", "off")
+CLOUD_PROVIDERS = ("claude-cli", "anthropic", "openai-compatible")
+LOCAL_PROVIDERS = ("mlx", "openai-compatible")
+# Hosts that are this Mac. Decided by parsing the URL, never by DNS: localhost.example.com is remote.
+LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
+# Keys from before the summary slots, reported with their new name.
+RENAMED = {"SUMMARY_MODEL": "SUMMARY_CLOUD_MODEL", "LOCAL_SUMMARY_MODEL": "SUMMARY_LOCAL_MODEL"}
 
 # key: (kind, default, comment). Kinds: "str", "path" (a leading ~ is the home folder),
 # "bool", "int" (whole number, 0 or more), or a tuple of the allowed strings.
@@ -34,10 +41,17 @@ KEYS: dict[str, tuple[object, object, str]] = {
     "DIARIZE": ("bool", True, "tell the remote speakers apart (needs the speaker model, see README)"),
     "DIARIZATION_MODEL": ("path", "pyannote/speaker-diarization-community-1", "speaker model"),
     "VOICES_FILE": ("path", None, "known voices (default: voices.json next to this file)"),
-    "SUMMARY": (SUMMARY_MODES, "cloud", "summary after each call: cloud (Claude), local (private, on this Mac) or off"),
-    "SUMMARY_MODEL": ("str", "claude-opus-5-5", "Claude model for cloud summaries"),
-    "SUMMARY_CLAUDE_CONFIG_DIR": ("path", "", 'Claude account for summaries, e.g. "~/.claude-work" ("" = claude\'s default)'),
-    "LOCAL_SUMMARY_MODEL": ("path", "mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit", "MLX model for private summaries"),
+    "SUMMARY": (SUMMARY_MODES, "off", "summary after each call: cloud, local (private, on this Mac) or off; clara setup asks"),
+    "SUMMARY_CLOUD_PROVIDER": (CLOUD_PROVIDERS, "claude-cli",
+                               "who writes cloud summaries: claude-cli (Claude Code's login), anthropic (API key) or openai-compatible"),
+    "SUMMARY_CLOUD_MODEL": ("str", "claude-opus-5-5", "model for cloud summaries (for openai-compatible, the server's model name)"),
+    "SUMMARY_CLOUD_BASE_URL": ("str", "", 'openai-compatible only, e.g. "https://llm.example.com/v1"'),
+    "SUMMARY_CLAUDE_CONFIG_DIR": ("path", "", 'claude-cli only: Claude account, e.g. "~/.claude-work" ("" = claude\'s default)'),
+    "SUMMARY_LOCAL_PROVIDER": (LOCAL_PROVIDERS, "mlx",
+                               "who writes private summaries: mlx (inside Clara) or openai-compatible (a server on this Mac)"),
+    "SUMMARY_LOCAL_MODEL": ("path", "mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit",
+                            "model for private summaries (for mlx, a Hugging Face name or a local folder)"),
+    "SUMMARY_LOCAL_BASE_URL": ("str", "", 'openai-compatible only, on this Mac, e.g. "http://localhost:11434/v1"'),
 }
 
 
@@ -83,47 +97,132 @@ def show(value: object) -> str:
 
 
 def load(folder: Path | None = None) -> dict[str, object]:
-    """Every setting: the defaults, overridden by config.toml in `folder` (default: config_dir())."""
+    """Every setting: the defaults, overridden by config.toml in `folder` (default: config_dir()).
+    SUMMARY_CHOSEN says whether the file sets SUMMARY: until it does, no summary was chosen."""
     folder = folder or config_dir()
     path = folder / "config.toml"
-    values = {key: expand_home(d) if k == "path" and d else d for key, (k, d, _) in KEYS.items()}
-    values["VOICES_FILE"] = str(folder / "voices.json")
     if not path.exists():
         old = folder / "config"
         if old.exists():  # never opened: the user moves the settings by hand
             raise ConfigError(f'{old} is no longer read. Write your settings as TOML in {path} '
                               f'(see README, "Config"). The old file is left as it is.')
-        return values
+        return parse("", path)
     try:
-        with open(path, "rb") as f:
-            data = tomllib.load(f)
-    except tomllib.TOMLDecodeError as exc:
-        raise ConfigError(f"{path}: not valid TOML: {exc}") from None
+        text = path.read_text()
     except OSError as exc:
         raise ConfigError(f"{path}: can't be read: {exc.strerror}") from None
+    except UnicodeDecodeError:
+        raise ConfigError(f"{path}: not valid TOML: not UTF-8") from None
+    return parse(text, path)
+
+
+def parse(text: str, path: Path) -> dict[str, object]:
+    """The settings `text` gives, as if it were the config.toml at `path` (clara setup checks an edit with it)."""
+    values = {key: expand_home(d) if k == "path" and d else d for key, (k, d, _) in KEYS.items()}
+    values["VOICES_FILE"] = str(path.parent / "voices.json")
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"{path}: not valid TOML: {exc}") from None
     for key, value in data.items():
+        if key.upper().endswith(("_API_KEY", "_TOKEN")):  # the value is never echoed
+            raise ConfigError(f"{path}: API keys are not read from the config; run clara setup to store it "
+                              f"in the Keychain, or set {key_variable(key)}")
+        if key in RENAMED:
+            raise ConfigError(f"{path}: {key} was renamed to {RENAMED[key]}")
         if key not in KEYS:
             near = difflib.get_close_matches(key.upper(), KEYS, n=1)  # calls_dir → CALLS_DIR
             raise ConfigError(f"{path}: unknown key {key}" + (f" (did you mean {near[0]}?)" if near else ""))
         values[key] = check(path, key, value)
+    check_slots(path, values)
+    values["SUMMARY_CHOSEN"] = "SUMMARY" in data
     return values
 
 
+def key_variable(name: str) -> str:
+    """The environment variable for the kind of key a config line named `name` holds."""
+    name = name.upper()
+    if "ANTHROPIC" in name or "CLAUDE" in name:
+        return "CLARA_ANTHROPIC_API_KEY"
+    return "CLARA_LOCAL_OPENAI_API_KEY" if "LOCAL" in name else "CLARA_OPENAI_API_KEY"
+
+
+def url_host(url: str) -> str | None:
+    """The host of an http or https URL, or None if `url` is not one. No DNS lookup."""
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+    except ValueError:  # e.g. a bad [IPv6] literal or port
+        return None
+    return host if parts.scheme in ("http", "https") and host else None
+
+
+def is_loopback(url: str) -> bool:
+    """True if `url` is an http(s) URL on this Mac: its host, as written, is a loopback name."""
+    return url_host(url) in LOOPBACK_HOSTS
+
+
+def check_slots(path: Path, values: dict[str, object]) -> None:
+    """The rules that span keys: base URLs, and a local slot that can only reach this Mac."""
+    for slot in ("CLOUD", "LOCAL"):
+        key = f"SUMMARY_{slot}_BASE_URL"
+        url = values[key]
+        if values[f"SUMMARY_{slot}_PROVIDER"] == "openai-compatible" and not url:
+            raise ConfigError(f"{path}: {key} is required when SUMMARY_{slot}_PROVIDER is openai-compatible")
+        if url and not url_host(url):
+            raise ConfigError(f"{path}: {key} must be an http or https URL, not {url!r}")
+    url = values["SUMMARY_LOCAL_BASE_URL"]
+    if url and not is_loopback(url):
+        raise ConfigError(f"{path}: SUMMARY_LOCAL_BASE_URL must point at this Mac "
+                          f"(localhost, 127.0.0.1 or ::1), not {url_host(url)}")
+
+
+def leaves_mac(values: dict[str, object]) -> bool:
+    """True if a cloud summary leaves this Mac: anything but an OpenAI-compatible server on a loopback address."""
+    return not (values["SUMMARY_CLOUD_PROVIDER"] == "openai-compatible"
+                and is_loopback(values["SUMMARY_CLOUD_BASE_URL"]))
+
+
+def destination(values: dict[str, object]) -> str:
+    """Where a cloud summary goes, in words, for the consent question and clara setup."""
+    provider = values["SUMMARY_CLOUD_PROVIDER"]
+    if provider == "claude-cli":
+        return "Anthropic (Claude, through the claude CLI)"
+    if provider == "anthropic":
+        return "Claude (the Anthropic API)"
+    return url_host(values["SUMMARY_CLOUD_BASE_URL"])
+
+
+def cloud_label(values: dict[str, object]) -> str:
+    """The short name in the menu's "Cloud summary (…)" items."""
+    provider = values["SUMMARY_CLOUD_PROVIDER"]
+    if provider == "claude-cli":
+        return "Claude"
+    if provider == "anthropic":
+        return "Claude API"
+    return url_host(values["SUMMARY_CLOUD_BASE_URL"])
+
+
 def shell(values: dict[str, object]) -> str:
-    """KEY='value' lines for bash to eval. Booleans become true/false."""
+    """KEY='value' lines for bash to eval, then the derived SUMMARY_CLOUD_LABEL. Booleans become true/false."""
+    values = values | {"SUMMARY_CLOUD_LABEL": cloud_label(values)}
     return "".join(f"{key}={shlex.quote(show(v) if isinstance(v, bool) else str(v))}\n"
                    for key, v in values.items())
 
 
 def template() -> str:
-    """The starter config.toml: every key with its default and what it does."""
+    """The starter config.toml: every key with its default and what it does. SUMMARY is commented
+    out, so a fresh install has made no summary choice until clara setup (or the user) sets it."""
     lines = ["# Clara config (TOML). Strings in quotes, switches true or false.",
              "# A leading ~ in a path is your home folder; $HOME and other variables are not expanded.",
-             "# Every key is listed with its default. See README, \"Config\".", ""]
+             "# Every key is listed with its default. See README, \"Config\".",
+             "# API keys never go here: clara setup stores them in the Keychain.", ""]
     for key, (kind, default, comment) in KEYS.items():
         lines.append(f"# {comment}")
         if default is None:
             lines.append(f'# {key} = "~/.config/clara/voices.json"')
+        elif key == "SUMMARY":
+            lines.append(f"# {key} = {show(default)}")
         else:
             lines.append(f"{key} = {show(default)}")
     return "\n".join(lines) + "\n"

@@ -29,6 +29,7 @@ from pathlib import Path
 import numpy as np
 
 import clara_config
+import clara_providers
 
 SR = 16000
 # Settings come from config.toml (clara_config.py), never from the environment.
@@ -47,13 +48,10 @@ DIARIZATION_MODEL = CONFIG["DIARIZATION_MODEL"]
 # Known voices, by name (filled by `clara name`), and each call's speaker voices.
 VOICES_FILE = Path(CONFIG["VOICES_FILE"])
 SPEAKERS_DIR = CALLS_DIR / ".speakers"
-# Summary after each transcript: "cloud" (Claude, through the claude CLI), "local" (an MLX
-# model, nothing leaves the Mac) or "off". `clara start --private/--cloud/--no-summary` overrides it per call.
+# Summary after each transcript: "cloud" (the cloud slot's provider), "local" (the local slot's provider,
+# which can only reach this Mac) or "off". `clara start --private/--cloud/--no-summary` overrides it per
+# call. Which provider writes each is clara_providers.py's business (ARCHITECTURE §5.9).
 SUMMARY = CONFIG["SUMMARY"]
-SUMMARY_MODEL = CONFIG["SUMMARY_MODEL"]
-# The Claude account for cloud summaries: a Claude Code config dir (CLAUDE_CONFIG_DIR). Empty: claude's default.
-SUMMARY_CLAUDE_CONFIG_DIR = CONFIG["SUMMARY_CLAUDE_CONFIG_DIR"]
-LOCAL_SUMMARY_MODEL = CONFIG["LOCAL_SUMMARY_MODEL"]
 SUMMARY_PROMPT = """\
 You are given the transcript of a work call, recorded and transcribed automatically. "Me" is the person who \
 recorded the call; the summary is for them. Speech may be in English and European Portuguese, and the automatic \
@@ -554,6 +552,9 @@ def process_session(session: Path) -> Path:
         t0 = time.time()
         try:  # optional step: a failed summary never costs the transcript
             log(f"Wrote {summarize(out, mode).name} ({mode}) in {time.time() - t0:.0f}s")
+        except clara_providers.ProviderError as exc:
+            log(f"  summary failed: {exc}")
+            notify(f"Summary failed (retry with: clara summarize {out.stem})")
         except Exception as exc:
             log(f"  summary failed: {exc!r}")
             notify(f"Summary failed (retry with: clara summarize {out.stem})")
@@ -619,27 +620,6 @@ def list_voices() -> int:
     return 0
 
 
-def ask_claude(prompt: str) -> str:
-    """Claude through the claude CLI: no tools, no settings, hooks or MCP servers, nothing saved."""
-    claude = shutil.which("claude") or str(Path.home() / ".local" / "bin" / "claude")
-    env = os.environ | ({"CLAUDE_CONFIG_DIR": SUMMARY_CLAUDE_CONFIG_DIR} if SUMMARY_CLAUDE_CONFIG_DIR else {})
-    r = subprocess.run([claude, "-p", "--model", SUMMARY_MODEL, "--tools", "", "--setting-sources", "",
-                        "--strict-mcp-config", "--no-session-persistence"],
-                       input=prompt, capture_output=True, text=True, timeout=900, cwd=CALLS_DIR, env=env)
-    if r.returncode or not r.stdout.strip():
-        raise RuntimeError(f"claude exited {r.returncode}: {(r.stderr or r.stdout).strip()[:300]}")
-    return r.stdout.strip()
-
-
-def ask_local(prompt: str) -> str:
-    from mlx_lm import generate, load
-    from mlx_lm.sample_utils import make_sampler
-
-    model, tok = load(LOCAL_SUMMARY_MODEL)
-    chat = tok.apply_chat_template([{"role": "user", "content": prompt}], add_generation_prompt=True)
-    return generate(model, tok, chat, max_tokens=3000, sampler=make_sampler(temp=0.7, top_p=0.8)).strip()
-
-
 def split_front_matter(text: str) -> tuple[dict[str, str], str]:
     """({key: value}, body) of a file starting with `---` lines; ({}, text) without a closing fence."""
     lines = text.split("\n")
@@ -684,15 +664,13 @@ def summarize(transcript: Path, mode: str, overwrite: bool = True) -> Path | Non
             return None
         text = transcript.read_text()
         body = split_front_matter(text)[1]  # the front matter is Clara's, not the call's
-        local = mode == "local"
-        reply = (ask_local if local else ask_claude)(SUMMARY_PROMPT + body)
+        reply = clara_providers.ask(mode, CONFIG, SUMMARY_PROMPT + body)  # raises: nothing is written
         title = transcript_title(text, transcript.stem)
-        by = f"the local model {LOCAL_SUMMARY_MODEL.split('/')[-1]}" if local else SUMMARY_MODEL
-        md = [f"# {title} — summary", "", f"Written by {by} from [the transcript]({transcript.name}).", ""]
-        if local:
+        md = [f"# {title} — summary", "", f"Written by {reply.by} from [the transcript]({transcript.name}).", ""]
+        if mode == "local":  # whichever local provider wrote it
             md += ["> ⚠️ Local models can miss or invent actions: check against the transcript.", ""]
         tmp = out.with_suffix(".tmp")
-        tmp.write_text("\n".join(md + [reply]) + "\n")
+        tmp.write_text("\n".join(md + [reply.text]) + "\n")
         tmp.rename(out)
         return out
 
@@ -729,13 +707,17 @@ def resolve_call(call: str) -> tuple[Path | None, str | None]:
 
 
 def cloud_consent(transcript: Path, ask: bool = True) -> tuple[bool, str | None]:
-    """(True, None) if a cloud summary may be sent: the call was recorded cloud, or the user says
-    yes when `ask` and there is a terminal. Otherwise (False, the recorded mode)."""
+    """(True, None) if a cloud summary may be sent: the cloud slot stays on this Mac, the call was
+    recorded cloud, or the user says yes when `ask` and there is a terminal. Otherwise (False, the
+    recorded mode)."""
+    if not clara_config.leaves_mac(CONFIG):
+        return True, None
     recorded = recorded_mode(transcript)
     if recorded == "cloud":
         return True, None
     if ask and sys.stdin.isatty():
-        if input(f"{CONSENT_REASONS[recorded]} Send it to Claude anyway? [y/N] ").strip().lower() in ("y", "yes"):
+        question = f"{CONSENT_REASONS[recorded]} Send it to {clara_config.destination(CONFIG)} anyway? [y/N] "
+        if input(question).strip().lower() in ("y", "yes"):
             return True, None
     return False, recorded
 
@@ -763,6 +745,9 @@ def summarize_call(call: str, mode: str, allow_cloud: bool = False, overwrite: b
         else:
             print(line, file=sys.stderr) if as_json else print(line)
 
+    if mode not in ("cloud", "local"):  # SUMMARY is off or not chosen: never pick a destination for the user
+        why = "Choose a summary: add --private (on this Mac) or --cloud."
+        return finish(1, "error", why, message=why)
     transcript, why = resolve_call(call)
     if not transcript:
         return finish(1, "error", why, message=why)
@@ -774,7 +759,8 @@ def summarize_call(call: str, mode: str, allow_cloud: bool = False, overwrite: b
         if not ok:
             reason = CONSENT_REASONS[recorded]
             lines = (("Nothing was sent.",) if sys.stdin.isatty() else
-                     (f"{reason} Send it to Claude anyway?", "Nothing was sent. To send it, add --allow-cloud."))
+                     (f"{reason} Send it to {clara_config.destination(CONFIG)} anyway?",
+                      "Nothing was sent. To send it, add --allow-cloud."))
             return finish(3, "consent_needed", *lines, reason=reason, recorded_mode=recorded)
     if background:
         RAW_DIR.mkdir(parents=True, exist_ok=True)
@@ -792,12 +778,13 @@ def summarize_call(call: str, mode: str, allow_cloud: bool = False, overwrite: b
         out = summarize(transcript, mode, overwrite)
     except Exception as exc:
         if detached:
-            log(f"  summary failed: {exc!r}")
+            log(f"  summary failed: {exc}" if isinstance(exc, clara_providers.ProviderError) else f"  summary failed: {exc!r}")
             notify(f"Summary failed: {title} (see process.log)")
             return 1
-        if not as_json:
+        if not as_json and not isinstance(exc, clara_providers.ProviderError):
             raise
-        return finish(1, "error", message=f"summary failed: {exc}" if str(exc) else f"summary failed: {exc!r}")
+        message = f"summary failed: {exc}" if str(exc) else f"summary failed: {exc!r}"
+        return finish(1, "error", f"Summary failed: {exc}. No summary was written.", message=message)
     if out is None:  # another run wrote it while this one waited for the lock
         if detached:
             notify(f"Summary already exists: {title}")
@@ -998,7 +985,7 @@ def main() -> int:
                     help="rename a speaker in a transcript and remember their voice")
     ap.add_argument("--voices", action="store_true", help="list the known voices")
     ap.add_argument("--summarize", nargs=2, metavar=("CALL", "MODE"),
-                    help="(re)write a transcript's summary; MODE: cloud or local")
+                    help="(re)write a transcript's summary; MODE: cloud or local (off is refused)")
     ap.add_argument("--allow-cloud", action="store_true",
                     help="with --summarize, send a call that wasn't recorded for a cloud summary")
     ap.add_argument("--overwrite", action="store_true", help="with --summarize, replace an existing summary")

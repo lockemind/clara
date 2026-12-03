@@ -9,10 +9,11 @@
 #   clara import PATH…      transcribe audio files or folders (e.g. phone recordings); flags as on start
 #   clara name CALL WHO NAME  name a speaker (WHO: e.g. "Speaker 2"); known by voice next time
 #   clara voices            list the voices Clara knows
-#   clara summarize CALL    write a call's summary; add --private (local model) or --cloud,
+#   clara summarize CALL    write a call's summary; add --private (on this Mac) or --cloud,
 #                           --overwrite to replace one, --allow-cloud, --background, --json
+#   clara setup             choose the summary after each call: where it goes and who writes it
 #   clara devices           list audio input devices
-#   clara doctor            check the setup (tools, audio devices, model)
+#   clara doctor            check the setup (tools, audio devices, models, summary providers)
 set -euo pipefail
 
 APP_DIR="${CLARA_APP_DIR:-$HOME/.local/share/clara}"
@@ -58,6 +59,14 @@ watch_silence() {
   ) >/dev/null 2>&1 &
 }
 
+# Until config.toml sets SUMMARY, calls get no summary; say how to choose. Not when a flag chose for this call.
+summary_hint() {
+  [[ "$SUMMARY_CHOSEN" == true ]] && return 0
+  local a
+  for a in "$@"; do case "$a" in --private|--cloud|--no-summary) return 0 ;; esac; done
+  echo "Summaries are off until you choose: run clara setup."
+}
+
 start_processing() {
   HF_HUB_OFFLINE=1 nohup caffeinate -i "$PY" "$APP_DIR/transcribe.py" --pending \
     >>"$RAW_DIR/process.log" 2>&1 &
@@ -84,6 +93,7 @@ cmd_start() {
       *)            words+=("$a") ;;
     esac
   done
+  summary_hint "$@"
   local title="${words[*]:-call}" slug base session n=2
   slug=$(printf '%s' "$title" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+|-+$//g')
   base="$RAW_DIR/$(date +%Y-%m-%d_%H%M)_${slug:-call}"
@@ -156,6 +166,7 @@ cmd_import() {
       *)            paths+=("$a") ;;
     esac
   done
+  [[ ${#paths[@]} -gt 0 ]] && summary_hint "$@"
   [[ ${#paths[@]} -gt 0 ]] || { echo 'Usage: clara import [--private|--cloud|--no-summary] FILE_OR_FOLDER…   (the originals are copied, never changed)'; exit 1; }
   out=$("$PY" "$APP_DIR/transcribe.py" --import --summary "$summary" "${paths[@]}") || rc=$?
   echo "$out"
@@ -182,8 +193,7 @@ cmd_name() {
 }
 
 cmd_summarize() {
-  local call="" mode="$SUMMARY" flags=() a
-  [[ "$mode" == off ]] && mode=cloud          # off only stops the automatic summary
+  local call="" mode="$SUMMARY" flags=() a   # off: transcribe.py asks for --private or --cloud
   for a in "$@"; do
     case "$a" in
       --private) mode=local ;;
@@ -198,7 +208,7 @@ cmd_summarize() {
 Usage: clara summarize CALL [--private|--cloud] [--overwrite] [--allow-cloud] [--background] [--json]
   CALL           the transcript name, e.g. 2026-10-22_1432_standup
   --overwrite    replace an existing summary (otherwise exit 4)
-  --allow-cloud  send a call recorded as private or with no summary to Claude (otherwise asks, or exit 3)
+  --allow-cloud  send a call recorded as private or with no summary to the cloud slot (otherwise asks, or exit 3)
   --background   check now, write the summary in the background and notify
   --json         print one JSON outcome instead of sentences, and never ask a question
 EOF
@@ -207,6 +217,14 @@ EOF
 }
 
 cmd_voices() { "$PY" "$APP_DIR/transcribe.py" --voices; }
+
+# Asks in the terminal and edits config.toml itself, so it reads no config here: a broken one is
+# reported by clara_setup.py, which never writes over it.
+cmd_setup() {
+  need_app
+  [[ -f "$APP_DIR/clara_setup.py" ]] || die "Clara is not installed in $APP_DIR — run ./install.sh"
+  exec "$PY" "$APP_DIR/clara_setup.py" "$@"
+}
 
 cmd_devices() { ffmpeg -hide_banner -f avfoundation -list_devices true -i "" 2>&1 | sed -n '/audio devices/,$p'; }
 
@@ -249,21 +267,9 @@ cmd_doctor() {
     else doc_fail "speaker model $DIARIZATION_MODEL not downloaded — README, \"Telling speakers apart\""; fi
   fi
 
-  local local_dir="${HF_HOME:-$HOME/.cache/huggingface}/hub/models--${LOCAL_SUMMARY_MODEL//\//--}"
-  local claude account
-  claude=$(command -v claude || echo "$HOME/.local/bin/claude")
-  if [[ -x "$claude" ]]; then
-    # Logged in for the account Clara uses (SUMMARY_CLAUDE_CONFIG_DIR), not just for this shell.
-    account=$(CLAUDE_CONFIG_DIR="${SUMMARY_CLAUDE_CONFIG_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}}" "$claude" auth status 2>/dev/null \
-      | sed -nE 's/.*"loggedIn": *(true|false).*/\1/p; s/.*"email": *"([^"]*)".*/\1/p' | paste -sd ' ' - || true)  # auth status exits 1 when logged out
-    if [[ "$account" == true* ]]; then doc_ok "Claude account for cloud summaries: ${account#true }"
-    elif [[ "$SUMMARY" == cloud ]]; then doc_fail "claude is not logged in for cloud summaries — set SUMMARY_CLAUDE_CONFIG_DIR in config.toml (e.g. \"~/.claude-work\"), or log in: claude auth login"
-    else echo "  · claude is not logged in (only needed for cloud summaries)"; fi
-  elif [[ "$SUMMARY" == cloud ]]; then doc_fail "claude CLI not found — install Claude Code, or set SUMMARY=local or off"
-  else echo "  · claude CLI not found (only needed for cloud summaries)"; fi
-  if [[ -d "$LOCAL_SUMMARY_MODEL" || -d "$local_dir/snapshots" ]]; then doc_ok "local summary model"
-  elif [[ "$SUMMARY" == local ]]; then doc_fail "local summary model not downloaded — README, \"Summaries\""
-  else echo "  · local summary model not downloaded (only needed for --private)"; fi
+  # Each slot's provider (clara_providers.py): fails only for the slot SUMMARY uses. It contacts
+  # nothing off this Mac and never reads a key, only checks that one is there.
+  "$PY" "$APP_DIR/clara_providers.py" --check cloud local || bad=1
 
   if [[ "$bad" == 0 ]]; then echo "All good."; else return 1; fi
 }
@@ -319,7 +325,8 @@ case "${1:-}" in
   name)    shift; cmd_name "$@" ;;
   voices)  cmd_voices ;;
   summarize) shift; cmd_summarize "$@" ;;
+  setup)   shift; cmd_setup "$@" ;;
   devices) cmd_devices ;;
   doctor)  cmd_doctor ;;
-  *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

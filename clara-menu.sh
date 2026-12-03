@@ -76,7 +76,7 @@ confirm() {
 }
 
 # $1: --cloud or --private. Pick a transcript and summarise it in the background. The checks
-# live in `clara summarize`: exit 4 (a summary exists) and 3 (no consent to send it to Claude)
+# live in `clara summarize`: exit 4 (a summary exists) and 3 (no consent to send it to the cloud slot)
 # become dialogs that re-run it with the flag they add, keeping the flags added before.
 summarize_picked() {
   local file out rc flags=("$1" --background)
@@ -96,8 +96,8 @@ summarize_picked() {
   done
 }
 
-# CALLS_DIR and SUMMARY (for "Open Calls folder" and the Start submenu) from the same
-# clara_config.py as clara. A broken config shows its error, and no actions: every one would fail.
+# CALLS_DIR, SUMMARY and SUMMARY_CLOUD_LABEL (for "Open Calls folder" and the Start and Summarize
+# submenus) from the same clara_config.py as clara, which holds the labelling rules. A broken config shows its error, and no actions: every one would fail.
 if ! cfg=$("$app/venv/bin/python" "$app/clara_config.py" --shell 2>&1); then
   echo "⚠"; echo "---"
   sed 's/$/ | size=12/' <<<"${cfg:-clara: could not read the config — is Clara installed in $app?}"
@@ -120,7 +120,7 @@ case "$first" in
                   echo "Stop recording | bash=$self param1=stop terminal=false refresh=true" ;;
   "Not recording.") echo "◯"; echo "---"
                   echo "Start"
-                  for mode in "cloud --cloud Cloud summary (Claude)" "local --private Private summary (on this Mac)" \
+                  for mode in "cloud --cloud Cloud summary ($SUMMARY_CLOUD_LABEL)" "local --private Private summary (on this Mac)" \
                               "off --no-summary No summary"; do
                     read -r value flag label <<<"$mode"
                     [[ "$value" == "$SUMMARY" ]] && label+=" — default"
@@ -133,6 +133,6 @@ tail -n +2 <<<"$status" | sed 's/^ *//; s/$/ | size=12/'   # warnings, transcrip
 echo "---"
 echo "Import recordings… | bash=$self param1=import terminal=false refresh=true"
 echo "Summarize a call"
-echo "--Cloud summary (Claude)… | bash=$self param1=summarize param2=--cloud terminal=false refresh=true"
+echo "--Cloud summary ($SUMMARY_CLOUD_LABEL)… | bash=$self param1=summarize param2=--cloud terminal=false refresh=true"
 echo "--Private summary (on this Mac)… | bash=$self param1=summarize param2=--private terminal=false refresh=true"
 echo "Open Calls folder | bash=$self param1=open terminal=false"

@@ -32,11 +32,16 @@ All of this runs on your Mac; no audio leaves the machine.
 
 ## 3. After the transcript: the summary
 
-Clara then writes a second file next to the transcript, `<call>.summary.md`, with three parts: what happened, who has to do what next (with timestamps), and things mentioned that are worth looking up (books, films, sites, products, talks).
+If you've chosen to, Clara then writes a second file next to the transcript, `<call>.summary.md`, with three parts: what happened, who has to do what next (with timestamps), and things mentioned that are worth looking up (books, films, sites, products, talks).
 
-By default Claude writes it, which means **the transcript text is sent to Anthropic**. The audio isn't sent. For a call that should stay on the Mac, start it with `clara start --private` and a local model writes the summary instead. It's less accurate, so check it against the transcript. `clara start --no-summary` skips it, and `clara summarize <call>` (or **Summarize a call** in the menu bar) writes one later.
+Nothing is summarised until you choose how, with `clara setup` (the installer runs it). There are two kinds:
 
-Two checks guard the later summary. It won't replace a summary that already exists unless you say so (`--overwrite`, or **Replace** in the menu). And it won't send a call recorded as private or with no summary to Claude without asking first; Cancel is the default. A call that's old enough that Clara can't tell how it was recorded gets the same question. Summaries run one at a time, so starting several just queues them.
+- **Private** (`local`, or `clara start --private`): written on this Mac, by a model Clara runs itself or by a model server running on this Mac. Clara refuses any address for it that isn't this Mac's own, so a private call can't leave by mistake. Local models are less accurate, so the summary says to check it against the transcript.
+- **Cloud** (`cloud`, or `clara start --cloud`): **the transcript text is sent** to the provider you picked: Claude (through the `claude` app or the Anthropic API with your key) or another server you name. The audio isn't sent, nor the voices. Setup shows this and asks before turning it on. API keys are kept in the Mac's Keychain, never in the config file.
+
+`clara start --no-summary` skips it, and `clara summarize <call>` (or **Summarize a call** in the menu bar) writes one later. The summary's first line says which model wrote it, and where.
+
+Two checks guard the later summary. It won't replace a summary that already exists unless you say so (`--overwrite`, or **Replace** in the menu). And it won't send a call recorded as private or with no summary to the cloud without asking first, naming where it would go; Cancel is the default. A call that's old enough that Clara can't tell how it was recorded gets the same question. Summaries run one at a time, so starting several just queues them.
 
 ## 4. Recordings made elsewhere
 
@@ -56,7 +61,7 @@ call ──► mic file ──────────────────�
      └─► call file ─► group by voice ─► match known ──┐  │
                                          names        ▼  ▼
                          cut at pauses ─► pick language ─► write words ─► drop junk ─► ~/Calls/<call>.md
-                                                                                               │  Claude, or a local model with --private
+                                                                                               │  the cloud provider you chose, or a model on this Mac with --private
                                                                                                ▼
                                                                                        ~/Calls/<call>.summary.md
 ```

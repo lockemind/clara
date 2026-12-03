@@ -25,9 +25,11 @@ DEFAULTS = {
     "CALL_OUTPUT": "Calls Output", "SWITCH_OUTPUT": True, "SILENCE_CHECK_SECONDS": 30,
     "MODEL": "mlx-community/whisper-large-v3-mlx", "LANGS": "en,pt", "PROMPT": "",
     "KEEP_AUDIO": False, "DIARIZE": True, "DIARIZATION_MODEL": "pyannote/speaker-diarization-community-1",
-    "SUMMARY": "cloud", "SUMMARY_MODEL": "claude-opus-5-5", "SUMMARY_CLAUDE_CONFIG_DIR": "",
-    "LOCAL_SUMMARY_MODEL": "mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit",
+    "SUMMARY": "off", "SUMMARY_CLOUD_PROVIDER": "claude-cli", "SUMMARY_CLOUD_MODEL": "claude-opus-5-5",
+    "SUMMARY_CLOUD_BASE_URL": "", "SUMMARY_CLAUDE_CONFIG_DIR": "", "SUMMARY_LOCAL_PROVIDER": "mlx",
+    "SUMMARY_LOCAL_MODEL": "mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit", "SUMMARY_LOCAL_BASE_URL": "",
 }
+DERIVED = {"SUMMARY_CHOSEN": False}
 
 
 class ConfigCase(unittest.TestCase):
@@ -52,7 +54,26 @@ class ConfigCase(unittest.TestCase):
 class ConfigFileTest(ConfigCase):
     def test_defaults_without_a_file(self):
         values = self.load()
-        self.assertEqual(values, DEFAULTS | {"VOICES_FILE": str(self.folder / "voices.json")})
+        self.assertEqual(values, DEFAULTS | DERIVED | {"VOICES_FILE": str(self.folder / "voices.json")})
+
+    def test_no_summary_keys_set(self):
+        values = self.load('CALLS_DIR = "/tmp/calls"\n')
+        self.assertEqual((values["SUMMARY"], values["SUMMARY_CHOSEN"]), ("off", False))
+        self.assertEqual((values["SUMMARY_CLOUD_PROVIDER"], values["SUMMARY_CLOUD_MODEL"]), ("claude-cli", "claude-opus-5-5"))
+        self.assertEqual(values["SUMMARY_LOCAL_PROVIDER"], "mlx")
+
+    def test_writing_summary_counts_as_a_choice(self):
+        self.assertIs(self.load('SUMMARY = "off"\n')["SUMMARY_CHOSEN"], True)
+        self.assertIs(self.load('SUMMARY = "cloud"\n')["SUMMARY_CHOSEN"], True)
+
+    def test_provider_slots(self):
+        values = self.load('SUMMARY_CLOUD_PROVIDER = "openai-compatible"\n'
+                           'SUMMARY_CLOUD_BASE_URL = "https://llm.example.com/v1"\nSUMMARY_CLOUD_MODEL = "m1"\n'
+                           'SUMMARY_LOCAL_PROVIDER = "openai-compatible"\n'
+                           'SUMMARY_LOCAL_BASE_URL = "http://[::1]:11434/v1"\nSUMMARY_LOCAL_MODEL = "~/m"\n')
+        self.assertEqual(values["SUMMARY_CLOUD_BASE_URL"], "https://llm.example.com/v1")
+        self.assertEqual(values["SUMMARY_LOCAL_BASE_URL"], "http://[::1]:11434/v1")
+        self.assertEqual(values["SUMMARY_LOCAL_MODEL"], f"{HOME}/m")
 
     def test_every_key_has_a_default_in_the_spec_table(self):
         self.assertEqual(set(cc.KEYS), set(DEFAULTS) | {"VOICES_FILE"})
@@ -84,14 +105,14 @@ class ConfigFileTest(ConfigCase):
     def test_only_a_leading_tilde_is_expanded(self):
         values = self.load('CALLS_DIR = "~/Work calls"\nVOICES_FILE = "~"\nMODEL = "~/models/w"\n'
                            'SUMMARY_CLAUDE_CONFIG_DIR = "$HOME/.claude-work"\n'
-                           'DIARIZATION_MODEL = "a/~/b"\nLOCAL_SUMMARY_MODEL = "~user/m"\n'
+                           'DIARIZATION_MODEL = "a/~/b"\nSUMMARY_LOCAL_MODEL = "~user/m"\n'
                            'PROMPT = "~/not a path"\n')
         self.assertEqual(values["CALLS_DIR"], f"{HOME}/Work calls")
         self.assertEqual(values["VOICES_FILE"], HOME)
         self.assertEqual(values["MODEL"], f"{HOME}/models/w")
         self.assertEqual(values["SUMMARY_CLAUDE_CONFIG_DIR"], "$HOME/.claude-work")
         self.assertEqual(values["DIARIZATION_MODEL"], "a/~/b")
-        self.assertEqual(values["LOCAL_SUMMARY_MODEL"], "~user/m")
+        self.assertEqual(values["SUMMARY_LOCAL_MODEL"], "~user/m")
         self.assertEqual(values["PROMPT"], "~/not a path")  # not a path key
 
     def test_environment_does_not_override_the_file(self):
@@ -155,6 +176,64 @@ class ConfigErrorTest(ConfigCase):
         self.assertEqual(self.error('SUMMARY = "private"\n'),
                          f"{self.toml}: SUMMARY must be one of cloud, local, off, not 'private'")
 
+    def test_missing_base_url(self):
+        self.assertEqual(self.error('SUMMARY_CLOUD_PROVIDER = "openai-compatible"\n'),
+                         f"{self.toml}: SUMMARY_CLOUD_BASE_URL is required when SUMMARY_CLOUD_PROVIDER is openai-compatible")
+        self.assertEqual(self.error('SUMMARY_LOCAL_PROVIDER = "openai-compatible"\n'),
+                         f"{self.toml}: SUMMARY_LOCAL_BASE_URL is required when SUMMARY_LOCAL_PROVIDER is openai-compatible")
+
+    def test_mlx_in_the_cloud_slot(self):
+        self.assertEqual(self.error('SUMMARY_CLOUD_PROVIDER = "mlx"\n'),
+                         f"{self.toml}: SUMMARY_CLOUD_PROVIDER must be one of claude-cli, anthropic, "
+                         "openai-compatible, not 'mlx'")
+
+    def test_cloud_cli_in_the_local_slot(self):
+        self.assertEqual(self.error('SUMMARY_LOCAL_PROVIDER = "anthropic"\n'),
+                         f"{self.toml}: SUMMARY_LOCAL_PROVIDER must be one of mlx, openai-compatible, not 'anthropic'")
+
+    def test_base_url_must_be_http(self):
+        for url in ("ftp://llm.example.com/v1", "llm.example.com/v1", "http://", "http://[::1"):
+            with self.subTest(url=url):
+                self.assertEqual(self.error(f'SUMMARY_CLOUD_BASE_URL = "{url}"\n'),
+                                 f"{self.toml}: SUMMARY_CLOUD_BASE_URL must be an http or https URL, not {url!r}")
+
+    def test_remote_host_in_the_local_slot(self):
+        for url, host in (("https://llm.example.com/v1", "llm.example.com"),
+                          ("http://localhost.example.com:11434/v1", "localhost.example.com"),
+                          ("http://192.168.1.5:11434/v1", "192.168.1.5"), ("http://[::2]/v1", "::2")):
+            with self.subTest(url=url):
+                self.assertEqual(self.error(f'SUMMARY_LOCAL_PROVIDER = "openai-compatible"\n'
+                                            f'SUMMARY_LOCAL_BASE_URL = "{url}"\n'),
+                                 f"{self.toml}: SUMMARY_LOCAL_BASE_URL must point at this Mac "
+                                 f"(localhost, 127.0.0.1 or ::1), not {host}")
+
+    def test_a_remote_local_url_is_refused_even_with_mlx(self):
+        self.assertIn("must point at this Mac", self.error('SUMMARY_LOCAL_BASE_URL = "https://llm.example.com/v1"\n'))
+
+    def test_loopback_hosts_in_the_local_slot(self):
+        for url in ("http://localhost:11434/v1", "http://127.0.0.1:8080/v1", "http://[::1]:8080/v1",
+                    "https://LOCALHOST/v1"):
+            with self.subTest(url=url):
+                self.load(f'SUMMARY_LOCAL_PROVIDER = "openai-compatible"\nSUMMARY_LOCAL_BASE_URL = "{url}"\n')
+
+    def test_old_model_keys_name_the_new_ones(self):
+        self.assertEqual(self.error('SUMMARY_MODEL = "claude-opus-5-5"\n'),
+                         f"{self.toml}: SUMMARY_MODEL was renamed to SUMMARY_CLOUD_MODEL")
+        self.assertEqual(self.error('LOCAL_SUMMARY_MODEL = "org/m"\n'),
+                         f"{self.toml}: LOCAL_SUMMARY_MODEL was renamed to SUMMARY_LOCAL_MODEL")
+
+    def test_a_key_in_the_config_is_refused_without_echoing_it(self):
+        secret = "sk-ant-not-a-real-key-123"
+        cases = {"ANTHROPIC_API_KEY": "CLARA_ANTHROPIC_API_KEY", "OPENAI_API_KEY": "CLARA_OPENAI_API_KEY",
+                 "SUMMARY_LOCAL_API_KEY": "CLARA_LOCAL_OPENAI_API_KEY", "anthropic_auth_token": "CLARA_ANTHROPIC_API_KEY",
+                 "HF_TOKEN": "CLARA_OPENAI_API_KEY"}
+        for key, variable in cases.items():
+            with self.subTest(key=key):
+                msg = self.error(f'{key} = "{secret}"\n')
+                self.assertEqual(msg, f"{self.toml}: API keys are not read from the config; run clara setup "
+                                      f"to store it in the Keychain, or set {variable}")
+                self.assertNotIn(secret, msg)
+
 
 class ShellOutputTest(ConfigCase):
     def bash_values(self, *keys, env=None):
@@ -180,7 +259,14 @@ class ShellOutputTest(ConfigCase):
 
     def test_every_key_is_assigned(self):
         out = cc.shell(cc.load(self.folder))
-        self.assertEqual([line.split("=", 1)[0] for line in out.splitlines()], list(cc.KEYS))
+        self.assertEqual([line.split("=", 1)[0] for line in out.splitlines()],
+                         list(cc.KEYS) + ["SUMMARY_CHOSEN", "SUMMARY_CLOUD_LABEL"])
+
+    def test_derived_summary_values(self):
+        self.assertEqual(self.bash_values("SUMMARY_CHOSEN", "SUMMARY_CLOUD_LABEL"), ["false", "Claude"])
+        self.toml.write_text('SUMMARY = "cloud"\nSUMMARY_CLOUD_PROVIDER = "openai-compatible"\n'
+                             'SUMMARY_CLOUD_BASE_URL = "https://llm.example.com/v1"\n')
+        self.assertEqual(self.bash_values("SUMMARY_CHOSEN", "SUMMARY_CLOUD_LABEL"), ["true", "llm.example.com"])
 
     def test_error_exits_1_with_the_message(self):
         self.toml.write_text("KEEP_AUDIO = 1\n")
@@ -196,9 +282,42 @@ class ShellOutputTest(ConfigCase):
         self.assertEqual(r.stdout.strip(), "[]")
 
 
+class DestinationTest(unittest.TestCase):
+    """Where the cloud slot sends a transcript, and whether that leaves the Mac."""
+
+    def values(self, provider, url=""):
+        return cc.parse(f'SUMMARY_CLOUD_PROVIDER = "{provider}"\nSUMMARY_CLOUD_BASE_URL = "{url}"\n',
+                        Path("/tmp/clara/config.toml"))
+
+    def test_each_cloud_provider(self):
+        cases = {("claude-cli", ""): ("Anthropic (Claude, through the claude CLI)", "Claude", True),
+                 ("anthropic", ""): ("Claude (the Anthropic API)", "Claude API", True),
+                 ("openai-compatible", "https://llm.example.com/v1"): ("llm.example.com", "llm.example.com", True),
+                 ("openai-compatible", "http://localhost.example.com/v1"):
+                     ("localhost.example.com", "localhost.example.com", True)}
+        for (provider, url), expected in cases.items():
+            with self.subTest(provider=provider, url=url):
+                v = self.values(provider, url)
+                self.assertEqual((cc.destination(v), cc.cloud_label(v), cc.leaves_mac(v)), expected)
+
+    def test_a_loopback_cloud_slot_stays_on_the_mac(self):
+        for url in ("http://127.0.0.1:8080/v1", "http://localhost:8080/v1", "http://[::1]:8080/v1"):
+            with self.subTest(url=url):
+                self.assertFalse(cc.leaves_mac(self.values("openai-compatible", url)))
+
+    def test_a_base_url_left_over_from_another_provider_does_not_count(self):
+        self.assertTrue(cc.leaves_mac(self.values("anthropic", "http://127.0.0.1:8080/v1")))
+
+
 class TemplateTest(ConfigCase):
     def test_template_gives_exactly_the_defaults(self):
         self.assertEqual(self.load(cc.template()), self.load(""))
+
+    def test_template_makes_no_summary_choice(self):
+        text = cc.template()
+        self.assertIn('\n# SUMMARY = "off"\n', text)
+        self.assertNotRegex(text, r"(?m)^SUMMARY = ")
+        self.assertIs(self.load(text)["SUMMARY_CHOSEN"], False)
 
     def test_template_lists_every_key(self):
         text = cc.template()

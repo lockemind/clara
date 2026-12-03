@@ -38,7 +38,7 @@ class StatusCase(unittest.TestCase):
         base = Path(tmp.name).resolve()
         self.app, self.xdg, self.calls = base / "app", base / "xdg", base / "calls"
         self.app.mkdir()
-        for name in ("clara", "clara_config.py", "clara_status.py", "transcribe.py"):
+        for name in ("clara", "clara_config.py", "clara_status.py", "transcribe.py", "clara_providers.py", "clara_setup.py"):
             if (ROOT / name).exists():
                 (self.app / name).symlink_to(ROOT / name)
         (self.app / "venv").symlink_to(sys.prefix)
@@ -338,11 +338,30 @@ class CliJsonTest(StatusCase):
         self.assertEqual((obj["state"], obj["config"]["calls_dir"]), ("idle", str(self.calls)))
 
     def test_summarize_a_missing_call(self):
-        r = self.clara("summarize", "nope", "--json")
+        r = self.clara("summarize", "nope", "--private", "--json")
         self.assertEqual(r.returncode, 1)
         obj = self.json_of(r)
         self.assertEqual((obj["outcome"], obj["call"]), ("error", None))
         self.assertIn("No transcript", obj["message"])
+
+    def test_import_reminds_to_choose_a_summary_until_one_is_chosen(self):
+        hint = "Summaries are off until you choose: run clara setup."
+        missing = str(self.calls / "nope.m4a")  # nothing is imported or transcribed
+        self.config(f'CALLS_DIR = "{self.calls}"\n')
+        r = self.clara("import", missing)
+        self.assertEqual(r.stdout.splitlines()[0], hint, r.stderr)
+        for flag in ("--no-summary", "--private", "--cloud"):  # a flag chose for this call
+            with self.subTest(flag=flag):
+                self.assertNotIn(hint, self.clara("import", flag, missing).stdout)
+        self.config(f'CALLS_DIR = "{self.calls}"\nSUMMARY = "off"\n')  # writing it counts as a choice
+        self.assertNotIn(hint, self.clara("import", missing).stdout)
+
+    def test_summarize_without_a_mode_when_none_is_chosen(self):
+        for args in (("summarize", "nope"), ("summarize", "nope", "--json")):
+            with self.subTest(args=args):
+                r = self.clara(*args)
+                self.assertEqual(r.returncode, 1)
+                self.assertIn("Choose a summary: add --private (on this Mac) or --cloud.", r.stdout)
 
     def test_invalid_config(self):
         self.config("KEEP_AUDIO = 1\n")
