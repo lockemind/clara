@@ -5,6 +5,7 @@ Records calls on macOS (mic + call audio as two tracks) and transcribes them on-
 ## Layout
 
 - `clara`: Bash CLI (`start`, `stop`, `status`, `process`, `name`, `voices`, `summarize`, `setup`, `devices`, `doctor`).
+- `clara-audio.swift`: the audio helper (Core Audio). Builds "Clara Call Output" from the current output plus `CAPTURE_DEVICE` on start, switches back and deletes it on stop, and `describe`s for `doctor`. Built with `swiftc`, never committed as a binary.
 - `record.py`: the recorder. PortAudio via `sounddevice`, one process for both tracks, stops on SIGTERM.
 - `transcribe.py`: the whole post-call pipeline (VAD → diarization → language choice → Whisper → hallucination filter → Markdown → summary).
 - `clara_config.py`: every config key and default, and the reader of `config.toml` for `clara`, the menu and `transcribe.py`. Stdlib only; never import numpy or `transcribe` from it.
@@ -17,10 +18,11 @@ Records calls on macOS (mic + call audio as two tracks) and transcribes them on-
 
 ## The repo is not what runs
 
-`install.sh` copies `clara`, `clara-menu.sh`, `record.py`, `transcribe.py`, `clara_config.py`, `clara_status.py`, `clara_providers.py` and `clara_setup.py` into `~/.local/share/clara/`, which has its own venv. `~/.local/bin/clara` points there. After changing a file, copy it over, or the user's next call still runs the old code:
+`install.sh` copies `clara`, `clara-menu.sh`, `record.py`, `transcribe.py`, `clara_config.py`, `clara_status.py`, `clara_providers.py` and `clara_setup.py` into `~/.local/share/clara/`, which has its own venv, and builds `clara-audio` there from `clara-audio.swift`. `~/.local/bin/clara` points there. After changing a file, copy it over, or the user's next call still runs the old code:
 
 ```bash
 cp clara clara-menu.sh record.py transcribe.py clara_config.py clara_status.py clara_providers.py clara_setup.py ~/.local/share/clara/
+swiftc -O clara-audio.swift -o ~/.local/share/clara/clara-audio   # after changing clara-audio.swift
 ```
 
 A new Python dependency goes into `requirements.txt` (pinned) **and** has to be installed into `~/.local/share/clara/venv`.
@@ -29,8 +31,8 @@ A new Python dependency goes into `requirements.txt` (pinned) **and** has to be 
 
 - Unit tests: `~/.local/share/clara/venv/bin/python -m unittest discover tests` (there's no pytest).
 - `bash -n clara` after editing the CLI.
-- **Test recording without touching `~/Calls`:** point `XDG_CONFIG_HOME` at a temp dir whose `clara/config.toml` is a copy of `~/.config/clara/config.toml` with `CALLS_DIR` set to a temp dir and `SUMMARY = "off"`. Environment variables such as `CALLS_DIR=…` are ignored; only the file counts. Then run `clara start --no-summary test`, play audio with `afplay`/`say`, and `clara stop`. Afterwards, put the system output back with `SwitchAudioSource -t output -s "<headset>"`.
-- **Test the repo's files without installing them:** make a temp folder with symlinks to `clara`, `clara-menu.sh`, `record.py`, `transcribe.py`, `clara_config.py`, `clara_status.py`, `clara_providers.py`, `clara_setup.py`, and `venv` → `~/.local/share/clara/venv`, then run `CLARA_APP_DIR=<folder> XDG_CONFIG_HOME=<temp> ./clara …` (the menu honours `CLARA_APP_DIR` too).
+- **Test recording without touching `~/Calls`:** point `XDG_CONFIG_HOME` at a temp dir whose `clara/config.toml` is a copy of `~/.config/clara/config.toml` with `CALLS_DIR` set to a temp dir and `SUMMARY = "off"`. Environment variables such as `CALLS_DIR=…` are ignored; only the file counts. Then run `clara start --no-summary test`, play audio with `afplay`/`say`, and `clara stop`. `clara stop` switches the output back; if a test left it elsewhere, run `~/.local/share/clara/clara-audio stop "<headset UID or name>"` (`clara-audio list` shows both).
+- **Test the repo's files without installing them:** make a temp folder with symlinks to `clara`, `clara-menu.sh`, `record.py`, `transcribe.py`, `clara_config.py`, `clara_status.py`, `clara_providers.py`, `clara_setup.py`, and `venv` → `~/.local/share/clara/venv`, plus `clara-audio` built into it with `swiftc -O`, then run `CLARA_APP_DIR=<folder> XDG_CONFIG_HOME=<temp> ./clara …` (the menu honours `CLARA_APP_DIR` too).
 - To check audio capture, play a known 1 kHz tone (`ffmpeg -f lavfi -i "sine=f=1000:d=10"`) and check the duration and cuts in `others.wav`. Comparing the lengths of `me.wav` and `others.wav` also catches dropped samples.
 
 ## Data on the user's machine
@@ -45,7 +47,8 @@ A new Python dependency goes into `requirements.txt` (pinned) **and** has to be 
 - ffmpeg's avfoundation input drops 5–10% of BlackHole audio. Don't go back to it for recording; ffmpeg is fine for decoding and for listing devices.
 - Runs of exact zeros in `others.wav` are usually the call app gating silence, not lost audio. Only gaps inside speech matter.
 - A lot of "Speaker N" text that is just "E aí" or "Obrigado" is Whisper hallucinating on noise, not a real speaker.
-- The audio setup (*Calls Output* Multi-Output Device: BlackHole as clock, drift correction on the headset) is correct. Don't "fix" it the other way round.
+- The call output's clock setup (BlackHole as clock, drift correction on the headset), which `clara-audio` builds into "Clara Call Output", is correct. Don't "fix" it the other way round.
+- Core Audio: an aggregate's drift setting lives on its owned subdevice objects (class `kAudioSubDeviceClassID`), not on the devices `kAudioAggregateDevicePropertyActiveSubDeviceList` returns. Just after a device is created or deleted, the default output can briefly name a device that can't be read; wait for it to settle.
 - Never paste text into AppleScript source (`osascript -e "… \"$msg\" …"`). Pass it with `on run argv` and read `item 1 of argv`. A quote in a call title broke every such notification, and a crafted title (an imported file's name) ran shell commands.
 
 ## Conventions

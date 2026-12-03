@@ -16,18 +16,15 @@ New here? [HOW-IT-WORKS.md](HOW-IT-WORKS.md) explains the whole system in plain 
 cd clara && chmod +x install.sh clara && ./install.sh
 ```
 
-The installer sets up ffmpeg, BlackHole (a virtual audio driver), SwitchAudioSource, and a Python environment with `sounddevice`, `mlx-whisper`, `silero-vad`, `pyannote.audio`, `mlx-lm` (private summaries) and `anthropic` (cloud summaries through the Anthropic API). It also downloads the models once (see [Telling speakers apart](#telling-speakers-apart) for the one that needs a Hugging Face login). Apart from that one download and the cloud summaries you choose, nothing uses the network. Installing BlackHole asks for your password, and you may need to log out and back in before it shows up. It writes a starter `~/.config/clara/config.toml` with every setting at its default (see [Config](#config)), then runs `clara setup` to ask how you want summaries written. Until you choose, calls get no summary.
+The installer needs the Xcode Command Line Tools (`xcode-select --install`; Homebrew already asks for them), because it builds a small audio helper from source. It sets up ffmpeg, BlackHole (a virtual audio driver) and a Python environment with `sounddevice`, `mlx-whisper`, `silero-vad`, `pyannote.audio`, `mlx-lm` (private summaries) and `anthropic` (cloud summaries through the Anthropic API). It also downloads the models once (see [Telling speakers apart](#telling-speakers-apart) for the one that needs a Hugging Face login). Apart from that one download and the cloud summaries you choose, nothing uses the network. Installing BlackHole asks for your password, and you may need to log out and back in before it shows up. It writes a starter `~/.config/clara/config.toml` with every setting at its default (see [Config](#config)), then runs `clara setup` to ask how you want summaries written. Until you choose, calls get no summary.
 
 ## 2. One-time audio setup
 
-The other side's voice has to reach BlackHole while you still hear it. To set that up:
+The other side's voice has to reach BlackHole while you still hear it. Clara sets that up for each call, so there is one thing to do: in Zoom, Teams, Meet, or Slack, set the speaker to **"Same as system"** (or the system default).
 
-1. Open **Audio MIDI Setup**, click **+**, and choose **Create Multi-Output Device**.
-2. Tick your headphones **first**, then **BlackHole 2ch**. Set **BlackHole 2ch** as the clock (**Primary Device**) and enable **Drift Correction** on the headphones.
-3. Rename the device to **Calls Output**.
-4. In Zoom, Teams, Meet, or Slack, set the speaker to **"Same as system"** (or the system default).
+`clara start` builds an output called **Clara Call Output** from whatever you are listening on (headphones, a USB headset, AirPods, the laptop speakers) plus BlackHole, and switches the system output to it. `clara stop` switches back and deletes it. While it is the output, the volume keys don't work: adjust the volume inside the call app instead. If the output you are using already reaches BlackHole (a Multi-Output Device you built yourself), Clara records through it and changes nothing. To route audio yourself, set `SWITCH_OUTPUT = false`.
 
-`clara start` switches the system output to *Calls Output* and `clara stop` switches it back, so you don't need to do this by hand. While the Multi-Output Device is active, the volume keys don't work. Adjust the volume inside the call app instead.
+**Upgrading from "Calls Output".** Clara no longer switches to a Multi-Output Device you made in Audio MIDI Setup, and the `CALL_OUTPUT` setting is gone: delete that line from `config.toml`, or every `clara` command stops and says so. You can delete *Calls Output* in Audio MIDI Setup, and `brew uninstall switchaudio-osx`.
 
 **Use headphones.** With speakers, your mic also picks up the other side, and their words would show up twice.
 
@@ -47,7 +44,7 @@ clara devices               # list audio device names (for the config)
 clara doctor                # check the setup: tools, audio devices, models, summary providers
 ```
 
-Run `clara doctor` after the audio setup, and whenever a transcript is missing the other side. While recording, you get a notification if no call audio has been captured after 30 s, which usually means the system output isn't *Calls Output*.
+Run `clara doctor` after the audio setup, and whenever a transcript is missing the other side. While recording, you get a notification if no call audio has been captured after 30 s, which usually means the call app's speaker isn't set to the system default.
 
 ### From the menu bar
 

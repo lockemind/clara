@@ -46,8 +46,7 @@ Runtime dependencies:
 | `sounddevice` (PortAudio) | `record.py` records two audio inputs into two WAV files |
 | `ffmpeg` | Decodes the WAVs for Python, and lists devices for `clara devices` |
 | **BlackHole 2ch** | Virtual audio device that receives the call app's output so it can be recorded |
-| Multi-Output Device "Calls Output" (created manually in Audio MIDI Setup) | Sends system audio to your headphones **and** BlackHole at the same time |
-| `SwitchAudioSource` | Switches the system output to "Calls Output" on start and restores it on stop |
+| `clara-audio` (Swift, Core Audio; built from `clara-audio.swift` by `install.sh` with the Command Line Tools' `swiftc`) | Builds the Multi-Output Device "Clara Call Output" on start, which sends system audio to your headphones **and** BlackHole at the same time; switches the system output to it, and back on stop, deleting it (4.1) |
 | `mlx-whisper` | Whisper inference on the Apple GPU |
 | `silero-vad` (+ PyTorch) | Voice activity detection, used to split audio at pauses |
 | `mlx-lm` | The `mlx` summary provider: a local model in process |
@@ -60,7 +59,7 @@ Runtime dependencies:
 Installed layout:
 
 ```
-~/.local/share/clara/              # app: clara, clara-menu.sh, record.py, transcribe.py, clara_config.py, clara_status.py, clara_providers.py, clara_setup.py, venv/
+~/.local/share/clara/              # app: clara, clara-menu.sh, clara-audio (built), record.py, transcribe.py, clara_config.py, clara_status.py, clara_providers.py, clara_setup.py, venv/
 ~/.local/bin/clara                 # symlink → app/clara
 ~/.config/clara/config.toml        # config (TOML), see §6
 ~/.config/clara/voices.json        # known voices
@@ -75,10 +74,10 @@ Installed layout:
 
 ```mermaid
 flowchart LR
-  A[clara start] --> B[switch output → Calls Output]
+  A[clara start] --> B[build + switch to Clara Call Output]
   B --> C[record.py: mic → me.wav<br/>BlackHole → others.wav]
   C --> D[clara stop]
-  D --> E[SIGTERM record.py, restore output,<br/>write ended + done marker]
+  D --> E[SIGTERM record.py, restore output,<br/>delete Clara Call Output,<br/>write ended + done marker]
   E --> F[background: transcribe.py --pending]
   F --> G[per track: decode → VAD chunks<br/>call track: + diarization]
   G --> H[score language per chunk → choose per speaker → transcribe]
@@ -94,7 +93,15 @@ flowchart LR
 ### 4.1 Audio routing
 
 - **Me track:** `MIC_DEVICE` (default `"default"`, meaning the system input) goes to `me.wav`.
-- **Others track:** the call app plays into the system output. That output is "Calls Output", which feeds both your headphones and BlackHole. `CAPTURE_DEVICE` ("BlackHole 2ch") goes to `others.wav`.
+- **Others track:** the call app plays into the system output. During a call that output is "Clara Call Output", which feeds both your headphones and BlackHole. `CAPTURE_DEVICE` ("BlackHole 2ch") goes to `others.wav`.
+
+**Clara Call Output.** `clara start` runs `clara-audio start "$CAPTURE_DEVICE"`, which builds a public, stacked aggregate device (a Multi-Output Device) with the fixed UID `com.clara.call-output`: the output in use first, with drift correction, then the capture device as the clock. These are the settings measured correct by hand in the garbled-track investigation; only who builds them changed. The helper prints `switched <UID of the previous output>`, which goes into `prev_output`, and `clara stop` runs `clara-audio stop <UID>` to switch back and delete the device. Because it is built from the output in use at each start, any headset works with no setup. All Core Audio code lives in the helper, so no device name passes through a shell.
+
+- **Left alone:** when the output at start is the capture device itself, or another aggregate that contains it (a hand-made Multi-Output Device), the helper prints `unchanged …`, builds and switches nothing, and no `prev_output` is written.
+- **Leftovers:** a "Clara Call Output" still there at start (a crash or reboot mid-call) is found by its UID. If it is the current output, the output inside it is the one in use: remembered and rebuilt from. Otherwise it is deleted. Every `stop` deletes it after restoring.
+- **UIDs, not names:** two outputs can share a name (two "DELL U2518D" monitors). `stop` falls back to one output with exactly that name only for a session started before `prev_output` held UIDs; with none or several, it deletes the device, lets macOS choose, and says which output it chose.
+- **Failure:** if the helper fails (capture device missing, helper not installed), `clara start` warns on stderr and notifies, leaves the output as it was, and records anyway.
+- **Turned off:** `SWITCH_OUTPUT = false` builds and switches nothing, for users who route audio themselves.
 
 Recording the two sides as **separate tracks** is the key decision:
 
@@ -125,7 +132,7 @@ Assumption: you wear **headphones**. With speakers, the other side bleeds into t
     ├── title          # raw title as typed
     ├── started        # epoch seconds
     ├── ended          # epoch seconds (written on stop)
-    ├── prev_output    # output to restore on stop: the one before recording, or the headset if that was already Calls Output
+    ├── prev_output    # UID of the output to restore on stop (written only when Clara Call Output was built; a name in sessions from before UIDs)
     ├── summary        # cloud, local or off (from SUMMARY or the start flags)
     ├── record.pid / record.log
     ├── me.wav / others.wav
@@ -140,7 +147,7 @@ Session states, derived from which marker files exist:
 | State | Condition | What happens next |
 |---|---|---|
 | Recording | `.current` points to the session and the PID is alive | `clara stop` |
-| Orphaned | `.current` points to the session but the PID is dead (crash or reboot) | The next `clara start` or `clara stop` restores the output, marks it `done` and starts the transcriber |
+| Orphaned | `.current` points to the session but the PID is dead (crash or reboot) | The next `clara start` or `clara stop` restores the output (deleting Clara Call Output), marks it `done` and starts the transcriber |
 | Pending | `done` exists | The transcriber picks it up |
 | Failed | `done` + `failed` exist, `attempts` < 3 | Kept. Retried on the next background run or by `clara process` |
 | Given up | `done` + `failed` exist, `attempts` ≥ 3 | Kept. Skipped by background runs, retried only by `clara process` |
@@ -154,8 +161,8 @@ Folder naming: `YYYY-MM-DD_HHMM_<slug>`. The slug is the lowercase title with no
 
 | Command | Behaviour |
 |---|---|
-| `clara start [title]` | Recovers an orphaned session, creates the session folder, switches output, starts the recorder, verifies it's still alive after 1.5 s (otherwise prints the recorder log, rolls back and exits non-zero), notifies, and starts the silence check (4.5). `--private`, `--cloud` and `--no-summary` (anywhere in the arguments) set the summary mode for this call (5.9). Without one, and while `SUMMARY_CHOSEN` is false, it prints "Summaries are off until you choose: run clara setup." |
-| `clara stop` | Stops the recorder, restores output, writes `ended` and `done`, clears `.current`, starts the background transcriber |
+| `clara start [title]` | Recovers an orphaned session, creates the session folder, builds and switches to Clara Call Output (4.1), starts the recorder, verifies it's still alive after 1.5 s (otherwise prints the recorder log, rolls back and exits non-zero), notifies, and starts the silence check (4.5). `--private`, `--cloud` and `--no-summary` (anywhere in the arguments) set the summary mode for this call (5.9). Without one, and while `SUMMARY_CHOSEN` is false, it prints "Summaries are off until you choose: run clara setup." |
+| `clara stop` | Stops the recorder, restores output and deletes Clara Call Output, writes `ended` and `done`, clears `.current`, starts the background transcriber |
 | `clara status [--json]` | Shows the current recording, its elapsed time and whether any call audio has been captured, plus the number of pending and failed sessions. Built by `clara_status.py`; `--json` prints the same status as one JSON object (4.4.2) |
 | `clara process` | Runs the transcriber in the foreground, including sessions that background runs gave up on |
 | `clara import PATH…` | Imports audio files and folders as sessions (`transcribe.py --import`), prints one line per file and `Imported N, skipped M`, notifies that line, and exits 1 if any file failed. It starts the background transcriber only when no call is recording; otherwise the run started by `clara stop` picks the imports up. Takes `--private`, `--cloud` and `--no-summary`, and prints the same hint, like `clara start` |
@@ -164,7 +171,7 @@ Folder naming: `YYYY-MM-DD_HHMM_<slug>`. The slug is the lowercase title with no
 | `clara summarize CALL [--private\|--cloud] [--overwrite] [--allow-cloud] [--background]` | Writes `<call>.summary.md` (5.9). Without a mode flag it uses `SUMMARY`; when that is `off` or not chosen it prints "Choose a summary: add --private (on this Mac) or --cloud." and exits 1 (`transcribe.py` refuses mode `off`). The checks run in this order: a summary file or a path outside `CALLS_DIR` exits 1; an existing summary without `--overwrite` exits 4 (also in a terminal); a cloud summary of a call recorded `local`, `off` or unknown exits 3 unless the cloud slot stays on this Mac, `--allow-cloud` is given, or you answer `y` to the `Send it to <destination> anyway? [y/N]` question in a terminal. `--background` returns after the checks and writes the summary in a detached process |
 | `clara setup` | Asks, in a terminal, for the summary mode and that slot's provider, model and base URL, and sets those keys in `config.toml` (5.9). Exits 1 without a terminal, on a refused consent and on Ctrl-D, changing nothing |
 | `clara devices` | Lists avfoundation audio devices, to find exact names for the config |
-| `clara doctor` | Checks ffmpeg, the capture and mic devices, the Multi-Output Device, the installed transcriber, the Whisper model, the speaker model named by `DIARIZATION_MODEL` (when `DIARIZE` is on) and each summary slot's provider through `clara_providers.py --check cloud local` (5.9). Exits non-zero if anything is missing; a summary slot fails it only when `SUMMARY` uses that slot |
+| `clara doctor` | Checks ffmpeg, the capture and mic devices, the audio helper (when `SWITCH_OUTPUT` is on, followed by a `·` line from `clara-audio describe` naming the output the next call is heard on; it never builds, deletes or switches a device), the installed transcriber, the Whisper model, the speaker model named by `DIARIZATION_MODEL` (when `DIARIZE` is on) and each summary slot's provider through `clara_providers.py --check cloud local` (5.9). Exits non-zero if anything is missing; a summary slot fails it only when `SUMMARY` uses that slot |
 
 Every command except the usage first reads the config (§6). A config error stops it with the message and exit 1 before anything else happens, so a bad config never half-starts a recording. `clara status` skips the bash step and lets `clara_status.py` read the config, so the menu pays for one Python start every 5 s, not two.
 
@@ -217,7 +224,7 @@ A config error or an unknown option gives the error object above instead.
 
 Wrong output routing records a silent "Others" track, and the audio can't be recovered afterwards. Two guards make this visible during the call:
 
-- If switching the output to `CALL_OUTPUT` fails, `clara start` sends a notification as well as the stderr warning, so it's seen when started from a hotkey.
+- If building or switching to Clara Call Output fails, `clara start` sends a notification as well as the stderr warning, so it's seen when started from a hotkey.
 - `SILENCE_CHECK_SECONDS` (default 30) after the start, a background check reads `others.wav` and `me.wav`. If either holds only zero samples, it notifies once for that track. BlackHole delivers exact digital silence when nothing is routed to it, so the check is a byte test with no decoding.
 - The mic check matters as much: a mic macOS gives no access to (the app that ran `clara` lacks microphone permission), or an input device that sends nothing, records exact zeros too. A working mic is never exactly zero, even when you are quiet, because it picks up room noise. This happened on two real calls before the check existed, and the whole "Me" side was lost.
 
@@ -406,6 +413,7 @@ Rules, all checked before a command does anything:
 - An old bash `config` with no `config.toml` beside it stops every command with a message naming both files. The old file is never opened, converted or deleted. With both present, `config.toml` is read and `config` ignored.
 - Invalid TOML, an unknown key (with "did you mean" for a near miss, matched case-insensitively), a value of the wrong type, `0`/`1` for a switch, a negative `SILENCE_CHECK_SECONDS`, an unknown `SUMMARY` mode or a provider outside its slot's list all stop with `clara: <file>: <problem>` and exit 1.
 - The two keys from before the summary slots, `SUMMARY_MODEL` and `LOCAL_SUMMARY_MODEL`, stop with "was renamed to" and the new name.
+- `CALL_OUTPUT` (the hand-made Multi-Output Device's name) stops with "was removed: Clara now builds the call output itself; delete this line" (`REMOVED` in `clara_config.py`).
 - Any key ending in `_API_KEY` or `_TOKEN` stops with a message saying keys go in the Keychain (`clara setup`) or a `CLARA_*` variable. The value is never echoed. Keys are credentials, not settings, so they never sit in a file a user might share or commit.
 - A provider's base URL must be an `http` or `https` URL, and is required when that slot is `openai-compatible`. `SUMMARY_LOCAL_BASE_URL` must also be on this Mac.
 - A value that is `~` or starts with `~/` gets the home folder, in the path-like keys only (`CALLS_DIR`, `VOICES_FILE`, `SUMMARY_CLAUDE_CONFIG_DIR` and the three model keys `MODEL`, `DIARIZATION_MODEL` and `SUMMARY_LOCAL_MODEL`, which accept a local folder). Nothing else is expanded: `$HOME` stays literal.
@@ -429,8 +437,7 @@ The `CLARA_` prefix means a key exported for another tool (`ANTHROPIC_API_KEY`) 
 | `CALLS_DIR` | `~/Calls` | path | both | Transcripts go here, and sessions go in `.raw/` inside it |
 | `MIC_DEVICE` | `default` | string | clara | audio input device name (see `clara devices`) |
 | `CAPTURE_DEVICE` | `BlackHole 2ch` | string | clara | |
-| `CALL_OUTPUT` | `Calls Output` | string | clara | Multi-Output Device name |
-| `SWITCH_OUTPUT` | `true` | bool | clara | Auto-switch the system output while recording |
+| `SWITCH_OUTPUT` | `true` | bool | clara | Build Clara Call Output and switch to it while recording (4.1) |
 | `SILENCE_CHECK_SECONDS` | `30` | whole number ≥ 0 | clara | Delay before warning that a track is still silent. `0` disables it |
 | `MODEL` | `mlx-community/whisper-large-v3-mlx` | path | py, doctor | e.g. `…whisper-large-v3-turbo` for more speed |
 | `LANGS` | `en,pt` | string | py | Allowed languages, comma-separated. Detection only chooses among these |
@@ -459,7 +466,8 @@ Tuning constants in `transcribe.py`: `MIN_VOTE_SECONDS=2`, `FULL_VOTE_SECONDS=6`
 - **People sharing your mic** (an in-person meeting) all land on "Me": only the call track is diarized. Recording the meeting on a phone and importing it (`clara import`) diarizes everyone, with no "Me".
 - **Short or mid-chunk code-switching** is not handled (see 5.5).
 - **Volume keys don't work** while a Multi-Output Device is the active output.
-- **Bluetooth headphones** in a Multi-Output Device can drift or add latency. Keep BlackHole as the clock and put drift correction on the headphones.
+- **Bluetooth headphones** in a Multi-Output Device can drift or add latency. Clara Call Output keeps BlackHole as the clock with drift correction on the headphones.
+- **Changing headset mid-call** is not followed: Clara Call Output holds the output in use at the start, so after unplugging it you hear nothing until the call ends (the recording continues).
 - Call apps whose speaker setting is pinned to a specific device (not "system default") bypass BlackHole.
 - **Track alignment** relies on both streams starting together in the same recorder process. There's no explicit sync correction for very long calls.
 - **Tuned on a handful of calls.** The language and filter thresholds come from a few real Portuguese-heavy calls; keep `KEEP_AUDIO = true` for a while on new kinds of calls (mostly English, many speakers) to check them.
@@ -478,7 +486,7 @@ Ordered roughly by value for effort:
 6. **Structured output:** write a JSON sidecar (segments, language, confidence) next to the `.md`, for search or indexing tools.
 7. **Search:** a `clara search <term>` command over `~/Calls/*.md` (ripgrep), or a small local index.
 8. **Calendar titles:** fill in the title automatically from the current calendar event (EventKit via a small Swift helper).
-9. **Packaging:** a Homebrew tap, or a single-binary Swift wrapper for recording (ScreenCaptureKit can capture app audio **without BlackHole** on macOS 13+, which would remove the Multi-Output setup entirely). This is the biggest UX improvement available.
+9. **Packaging:** a Homebrew tap, or a single-binary Swift wrapper for recording (Core Audio process taps can capture app audio **without BlackHole** on macOS 14.4+, which would remove the virtual driver and Clara Call Output entirely). This is the biggest UX improvement available.
 
 ---
 
