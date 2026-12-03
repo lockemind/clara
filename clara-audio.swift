@@ -118,6 +118,83 @@ func setDefaultOutput(_ device: Device) throws {
               "switching the output to \"\(device.name)\"")
 }
 
+// MARK: - Clara Call Output
+
+let callOutputName = "Clara Call Output"
+let callOutputUID = "com.clara.call-output"
+
+/// The capture device, by the exact name record.py opens.
+func captureDevice(_ name: String) throws -> Device {
+    do { return try device(named: name, in: allDevices()) } catch let error as AudioError {
+        throw AudioError(message: "\(callOutputName) couldn't be built: \(error.message)")
+    }
+}
+
+/// True when audio played to `output` already reaches the capture device: it is the capture
+/// device, or an aggregate (a hand-made "Calls Output") that contains it.
+func reaches(_ output: Device, _ capture: Device) -> Bool {
+    output.uid == capture.uid || output.subdeviceUIDs.contains(capture.uid)
+}
+
+func destroy(_ device: Device) throws {
+    try check(AudioHardwareDestroyAggregateDevice(device.id), "deleting \"\(device.name)\"")
+}
+
+/// Builds the Multi-Output Device exactly as it was measured correct by hand: `output` first with
+/// drift correction, then the capture device as the clock (main subdevice) without it.
+func build(from output: Device, capture: Device) throws -> Device {
+    let description: [String: Any] = [
+        kAudioAggregateDeviceNameKey: callOutputName,
+        kAudioAggregateDeviceUIDKey: callOutputUID,
+        kAudioAggregateDeviceIsPrivateKey: 0,  // public: the call app must be able to play to it
+        kAudioAggregateDeviceIsStackedKey: 1,  // stacked = every subdevice plays the same audio
+        kAudioAggregateDeviceMainSubDeviceKey: capture.uid,
+        kAudioAggregateDeviceSubDeviceListKey: [
+            [kAudioSubDeviceUIDKey: output.uid, kAudioSubDeviceDriftCompensationKey: 1],
+            [kAudioSubDeviceUIDKey: capture.uid, kAudioSubDeviceDriftCompensationKey: 0],
+        ],
+    ]
+    var id = AudioObjectID(0)
+    try check(AudioHardwareCreateAggregateDevice(description as CFDictionary, &id),
+              "building \(callOutputName) from \"\(output.name)\"")
+    // The new device takes a moment to publish its streams; switching before that can fail.
+    for _ in 0..<40 {
+        if let built = try? Device(id), built.isOutput { return built }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+    }
+    throw AudioError(message: "\(callOutputName) was created but never became an output")
+}
+
+/// `start <capture name>`: prints `switched <uid of the previous output>` or `unchanged <why>`.
+func start(capture name: String) throws {
+    let capture = try captureDevice(name)
+    var current = try defaultOutput()
+
+    // A leftover from a call that crashed: if it is the current output, the output in use is the
+    // one inside it; either way it goes, so exactly one Clara Call Output exists afterwards.
+    if let leftover = try device(uid: callOutputUID) {
+        var inUse: Device?
+        if leftover.uid == current.uid,
+           let uid = leftover.subdeviceUIDs.first(where: { $0 != capture.uid }) {
+            inUse = try device(uid: uid)
+        }
+        try destroy(leftover)
+        current = try inUse ?? defaultOutput()  // headset gone: take what macOS picked instead
+    }
+
+    if reaches(current, capture) {
+        print("unchanged output \"\(current.name)\" already reaches \"\(capture.name)\"")
+        return
+    }
+
+    let built = try build(from: current, capture: capture)
+    do { try setDefaultOutput(built) } catch {
+        try? destroy(built)
+        throw error
+    }
+    print("switched \(current.uid)")
+}
+
 // MARK: - Commands
 
 /// A transport type's four-character code, e.g. "bltn" (built-in), "usb ", "blue", "grup" (aggregate).
@@ -133,15 +210,31 @@ func list() throws {
         let mark = d.uid == current ? "*" : " "
         let subs = d.subdeviceUIDs.isEmpty ? "" : "\t[" + d.subdeviceUIDs.joined(separator: ", ") + "]"
         print("\(mark) \(d.name)\t\(d.uid)\t\(fourCC(d.transport))\(subs)")
+        if d.isAggregate { try printClock(d) }
     }
 }
 
-let usage = "usage: clara-audio list"
+// Debug: an aggregate's clock and which subdevices have drift correction (what Audio MIDI Setup shows).
+func printClock(_ d: Device) throws {
+    let main: CFString? = try? cfProperty(d.id, address(kAudioAggregateDevicePropertyMainSubDevice))
+    // The drift setting lives on the aggregate's own subdevice objects (its owned objects of class
+    // 'asub'); the active subdevice list holds the real devices, which have no such property.
+    let owned = (try? array(d.id, address(kAudioObjectPropertyOwnedObjects), AudioObjectID(0))) ?? []
+    let subs = owned.filter { (try? scalar($0, address(kAudioObjectPropertyClass), AudioClassID(0))) == kAudioSubDeviceClassID }
+    let drift = subs.compactMap { sub -> String? in
+        let on = (try? scalar(sub, address(kAudioSubDevicePropertyDriftCompensation), UInt32(0))) ?? 0
+        return on != 0 ? try? string(sub, kAudioDevicePropertyDeviceUID) : nil
+    }
+    print("    clock: \((main as String?) ?? "?")\tdrift: [\(drift.joined(separator: ", "))]")
+}
+
+let usage = "usage: clara-audio list | start <capture device name>"
 
 do {
     let args = Array(CommandLine.arguments.dropFirst())
     switch args.first {
     case "list" where args.count == 1: try list()
+    case "start" where args.count == 2: try start(capture: args[1])
     default:
         FileHandle.standardError.write(Data((usage + "\n").utf8))
         exit(2)
