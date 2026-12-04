@@ -43,8 +43,8 @@ Runtime dependencies:
 
 | Dependency | Role |
 |---|---|
-| `sounddevice` (PortAudio) | `record.py` records two audio inputs into two WAV files |
-| `ffmpeg` | Decodes the WAVs for Python, and lists devices for `clara devices` |
+| `sounddevice` (PortAudio) | `record.py` records two audio inputs into two WAV files. It is also where device names come from: `record.py --list` for `clara devices` and `--check` for `clara doctor`, so a listed or checked name is one the recorder opens |
+| `ffmpeg` | Decodes the WAVs for Python |
 | **BlackHole 2ch** | Virtual audio device that receives the call app's output so it can be recorded |
 | `clara-audio` (Swift, Core Audio; built from `clara-audio.swift` by `install.sh` with the Command Line Tools' `swiftc`) | Builds the Multi-Output Device "Clara Call Output" on start, which sends system audio to your headphones **and** BlackHole at the same time; switches the system output to it, and back on stop, deleting it (4.1) |
 | `mlx-whisper` | Whisper inference on the Apple GPU |
@@ -170,8 +170,8 @@ Folder naming: `YYYY-MM-DD_HHMM_<slug>`. The slug is the lowercase title with no
 | `clara voices` | Lists the known voices and how many samples each has |
 | `clara summarize CALL [--private\|--cloud] [--overwrite] [--allow-cloud] [--background]` | Writes `<call>.summary.md` (5.9). Without a mode flag it uses `SUMMARY`; when that is `off` or not chosen it prints "Choose a summary: add --private (on this Mac) or --cloud." and exits 1 (`transcribe.py` refuses mode `off`). The checks run in this order: a summary file or a path outside `CALLS_DIR` exits 1; an existing summary without `--overwrite` exits 4 (also in a terminal); a cloud summary of a call recorded `local`, `off` or unknown exits 3 unless the cloud slot stays on this Mac, `--allow-cloud` is given, or you answer `y` to the `Send it to <destination> anyway? [y/N]` question in a terminal. `--background` returns after the checks and writes the summary in a detached process |
 | `clara setup` | Asks, in a terminal, for the summary mode and that slot's provider, model and base URL, and sets those keys in `config.toml` (5.9). Exits 1 without a terminal, on a refused consent and on Ctrl-D, changing nothing |
-| `clara devices` | Lists avfoundation audio devices, to find exact names for the config |
-| `clara doctor` | Checks ffmpeg, the capture and mic devices, the audio helper (when `SWITCH_OUTPUT` is on, followed by a `·` line from `clara-audio describe` naming the output the next call is heard on; it never builds, deletes or switches a device), the installed transcriber, the Whisper model, the speaker model named by `DIARIZATION_MODEL` (when `DIARIZE` is on) and each summary slot's provider through `clara_providers.py --check cloud local` (5.9). Exits non-zero if anything is missing; a summary slot fails it only when `SUMMARY` uses that slot |
+| `clara devices` | Lists the input devices the recorder can open (`record.py --list`), one exact name per line with the system default marked, to copy into `MIC_DEVICE` or `CAPTURE_DEVICE` |
+| `clara doctor` | Checks ffmpeg, the capture and mic devices (with `record.py --check`: ✓ only for a name the recorder opens exactly as written), the audio helper (when `SWITCH_OUTPUT` is on, followed by a `·` line from `clara-audio describe` naming the output the next call is heard on; it never builds, deletes or switches a device), the installed transcriber, the Whisper model, the speaker model named by `DIARIZATION_MODEL` (when `DIARIZE` is on) and each summary slot's provider through `clara_providers.py --check cloud local` (5.9). Exits non-zero if anything is missing; a summary slot fails it only when `SUMMARY` uses that slot |
 
 Every command except the usage first reads the config (§6). A config error stops it with the message and exit 1 before anything else happens, so a bad config never half-starts a recording. `clara status` skips the bash step and lets `clara_status.py` read the config, so the menu pays for one Python start every 5 s, not two.
 

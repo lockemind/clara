@@ -12,7 +12,7 @@
 #   clara summarize CALL    write a call's summary; add --private (on this Mac) or --cloud,
 #                           --overwrite to replace one, --allow-cloud, --background, --json
 #   clara setup             choose the summary after each call: where it goes and who writes it
-#   clara devices           list audio input devices
+#   clara devices           list audio input devices, by the names to use in the config
 #   clara doctor            check the setup (tools, audio devices, models, summary providers)
 set -euo pipefail
 
@@ -233,23 +233,29 @@ cmd_setup() {
   exec "$PY" "$APP_DIR/clara_setup.py" "$@"
 }
 
-cmd_devices() { ffmpeg -hide_banner -f avfoundation -list_devices true -i "" 2>&1 | sed -n '/audio devices/,$p'; }
+# The recorder's own list, so a listed name is one it opens (record.py --list).
+cmd_devices() {
+  echo "Audio inputs, by the exact name to use for MIC_DEVICE or CAPTURE_DEVICE"
+  echo "((default) is not part of the name: it marks the input MIC_DEVICE = \"default\" uses):"
+  "$PY" "$APP_DIR/record.py" --list | sed 's/^/  /'
+}
+
+# True when the recorder opens NAME exactly as written ("default" included).
+device_opens() { "$PY" "$APP_DIR/record.py" --check "$1" >/dev/null 2>&1; }
 
 doc_ok()   { echo "  ✓ $*"; }
 doc_fail() { echo "  ✗ $*"; bad=1; }
 
 cmd_doctor() {
-  local bad=0 devices route model_dir
-  if command -v ffmpeg >/dev/null; then
-    doc_ok "ffmpeg"
-    devices=$(cmd_devices || true)
-    if grep -qF "] $CAPTURE_DEVICE" <<<"$devices"; then doc_ok "capture device '$CAPTURE_DEVICE'"
-    else doc_fail "capture device '$CAPTURE_DEVICE' not found — install BlackHole, or log out and back in"; fi
-    if [[ "$MIC_DEVICE" == default ]] || grep -qF "] $MIC_DEVICE" <<<"$devices"; then doc_ok "mic '$MIC_DEVICE'"
-    else doc_fail "mic '$MIC_DEVICE' not found — see: clara devices"; fi
-  else
-    doc_fail "ffmpeg not found — brew install ffmpeg"
-  fi
+  local bad=0 route model_dir
+  if command -v ffmpeg >/dev/null; then doc_ok "ffmpeg"
+  else doc_fail "ffmpeg not found — brew install ffmpeg"; fi
+
+  # Checked by the recorder itself: ✓ means `clara start` opens it by this exact name.
+  if device_opens "$CAPTURE_DEVICE"; then doc_ok "capture device '$CAPTURE_DEVICE'"
+  else doc_fail "capture device '$CAPTURE_DEVICE' not found — install BlackHole, or log out and back in"; fi
+  if device_opens "$MIC_DEVICE"; then doc_ok "mic '$MIC_DEVICE'"
+  else doc_fail "mic '$MIC_DEVICE' not found — see: clara devices"; fi
 
   # Reads only: doctor never builds, deletes or switches a device, so it is safe during a call.
   if [[ "$SWITCH_OUTPUT" == true ]]; then

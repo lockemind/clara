@@ -54,7 +54,7 @@ A new Python dependency goes into `requirements.txt` (pinned) **and** has to be 
 
 ## Lessons already paid for
 
-- ffmpeg's avfoundation input drops 5–10% of BlackHole audio. Don't go back to it for recording; ffmpeg is fine for decoding and for listing devices.
+- ffmpeg's avfoundation input drops 5–10% of BlackHole audio. Don't go back to it for recording; ffmpeg is fine for decoding. Device names come from the recorder too (`record.py --list`/`--check`): ffmpeg's list is a different framework's, and `doctor` once passed a partial name the recorder couldn't open.
 - Runs of exact zeros in `others.wav` are usually the call app gating silence, not lost audio. Only gaps inside speech matter.
 - A lot of "Speaker N" text that is just "E aí" or "Obrigado" is Whisper hallucinating on noise, not a real speaker.
 - The call output's clock setup (BlackHole as clock, drift correction on the headset), which `clara-audio` builds into "Clara Call Output", is correct. Don't "fix" it the other way round.

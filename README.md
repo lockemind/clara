@@ -40,7 +40,7 @@ clara process               # run/retry transcription in the foreground
 clara import FILE_OR_FOLDER # transcribe recordings made elsewhere (see below)
 clara summarize CALL        # write a call's summary (--private or --cloud; --overwrite to replace one)
 clara setup                 # choose the summary after each call: where it goes and who writes it
-clara devices               # list audio device names (for the config)
+clara devices               # list audio input names, exactly as MIC_DEVICE and CAPTURE_DEVICE take them
 clara doctor                # check the setup: tools, audio devices, models, summary providers
 ```
 

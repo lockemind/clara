@@ -22,7 +22,12 @@ Lessons already paid for:
 - **Result:** the list, then `Error opening input: Input/output error`, `Error opening input files: …`, exit 251.
 - **Verdict:** confirmed. `ffmpeg -list_devices true -i ""` lists the devices and then tries to open the empty input, which always fails. `cmd_devices` passes ffmpeg's status on.
 
-## Root Cause
+### H4 (apply): a listed, checked mic records silence
+- **Test:** end-to-end check (task 3.2) with `MIC_DEVICE = "MacBook Pro Microphone"`, then `"Insta360 Link"`, `SWITCH_OUTPUT = false`, 3 s each.
+- **Result:** the built-in mic's `me.wav` was all zeros; the Insta360's had 86 % non-zero samples. `ioreg` reports `AppleClamshellState = Yes`: with the lid closed, macOS keeps the built-in mic listed but delivers silence.
+- **Verdict:** confirmed, and outside this fix. `clara devices` lists it and `doctor` passes it, because the device exists and opens; the in-call silence check (`SILENCE_CHECK_SECONDS`) is what reports it. Follow-up: doctor could warn when `MIC_DEVICE` is the built-in mic and the lid is closed.
+
+
 
 `clara` (`cmd_devices`, and `cmd_doctor`'s device checks) asks a different framework than the recorder. `cmd_devices` shows ffmpeg's AVFoundation log, ffmpeg's open error and exit status included. `cmd_doctor` matches a substring of that log. `record.py` (`find_input`) opens devices through PortAudio and needs an exact name. So doctor's ✓ doesn't mean the recorder can open the device, and nothing ties the listed names to the opened ones.
 

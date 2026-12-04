@@ -2,6 +2,8 @@
 """Record the mic and the call audio into SESSION/me.wav and SESSION/others.wav.
 
 Usage: record.py SESSION MIC_DEVICE CAPTURE_DEVICE   (MIC_DEVICE "default" = system input)
+       record.py --list           the input names it can open, one per line ("clara devices")
+       record.py --check NAME…    exit 1 unless each NAME opens as is ("clara doctor")
 
 Replaces ffmpeg's avfoundation input, which silently drops 5-10% of the BlackHole
 audio in ~12 ms pieces and leaves the call track garbled. PortAudio reads every
@@ -17,16 +19,45 @@ import numpy as np
 import sounddevice as sd
 
 
-def find_input(name: str) -> int:
+def inputs() -> list[tuple[int, str]]:
+    """Every input device PortAudio sees, as (index, name). The one list that `clara devices`
+    shows, `clara doctor` checks and the recorder opens, so the three can't disagree."""
+    return [(i, d["name"]) for i, d in enumerate(sd.query_devices()) if d["max_input_channels"] > 0]
+
+
+def input_index(name: str) -> int | None:
+    """The device a config name opens: "default" or an exact name, never a partial one."""
     if name == "default":
         return sd.default.device[0]
-    for i, d in enumerate(sd.query_devices()):
-        if d["name"] == name and d["max_input_channels"] > 0:
-            return i
-    sys.exit(f"input device not found: {name!r}")
+    return next((i for i, n in inputs() if n == name), None)
+
+
+def find_input(name: str) -> int:
+    index = input_index(name)
+    if index is None:
+        sys.exit(f"input device not found: {name!r}")
+    return index
+
+
+def list_inputs() -> int:
+    default = sd.default.device[0]
+    for i, name in inputs():
+        print(name + (" (default)" if i == default else ""))
+    return 0
+
+
+def check_inputs(names: list[str]) -> int:
+    missing = [n for n in names if input_index(n) is None]
+    for n in missing:
+        print(f"not found: {n}")
+    return 1 if missing else 0
 
 
 def main() -> None:
+    if sys.argv[1:2] == ["--list"]:
+        sys.exit(list_inputs())
+    if sys.argv[1:2] == ["--check"]:
+        sys.exit(check_inputs(sys.argv[2:]))
     session, mic, capture = sys.argv[1:4]
     q: queue.Queue = queue.Queue()
     stop = []
