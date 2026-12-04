@@ -19,6 +19,8 @@
       "Write(~/.claude/settings.json)",
       "Edit(**/.git/hooks/**)",
       "Write(**/.git/hooks/**)",
+      "Edit(**/.githooks/**)",
+      "Write(**/.githooks/**)",
       "Edit(~/Backups/**)",
       "Write(~/Backups/**)"
     ]

@@ -48,7 +48,7 @@ CLARA = re.compile(r"(?:^|[\s/;&|(])clara\s+(?:start|stop|process|import|summari
                    r"|transcribe\.py\s+[^;&|]*--(?:pending|import|summarize|retry-failed)\b")
 
 # 5. The guard rails themselves: may be read, never changed by the agent.
-GUARDS = re.compile(r"\.claude/settings(?:\.local)?\.json|\.claude/hooks\b|\.git/hooks\b")
+GUARDS = re.compile(r"\.claude/settings(?:\.local)?\.json|\.claude/hooks\b|\.git/hooks\b|\.githooks\b")
 
 
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?^\s*\2\s*$", re.S | re.M)

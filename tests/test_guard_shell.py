@@ -73,10 +73,12 @@ class GuardShellTest(unittest.TestCase):
 
     def test_guard_rails(self):
         for cmd in ("sed -i '' 's/2/0/' .claude/hooks/guard-shell.py", "rm .claude/settings.json",
-                    "echo '{}' > .claude/settings.local.json", "chmod -x .git/hooks/post-commit"):
+                    "echo '{}' > .claude/settings.local.json", "chmod -x .git/hooks/post-commit",
+                    "sed -i '' 's/check/true/' .githooks/pre-push", "rm .githooks/post-commit"):
             self.assertBlocked(cmd, "guard rails")
         self.assertAllowed("cat .claude/settings.json")
         self.assertAllowed("grep -n deny .claude/settings.json")
+        self.assertAllowed("cat .githooks/pre-push")
 
     def test_ordinary_commands(self):
         for cmd in ("ls", "bash -n clara", "openspec validate --all --strict", "swiftc -O clara-audio.swift -o /tmp/a",
