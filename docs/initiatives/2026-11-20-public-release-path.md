@@ -16,7 +16,7 @@ Taken on 2026-11-20.
 | History | The public repo starts from one clean commit under a personal identity. This repo is that clean start: one commit, no remote yet. The full history is not in it, so every commit made here from now on is public history. |
 | Config format | TOML replaces the bash-sourced config file, with Python owning the defaults. The existing config format breaks, on purpose, while there is only one user. |
 | Internal docs | Publish `docs/initiatives/` and `openspec/changes/archive/`, scrubbed. |
-| Licence | MIT (matches every Python dependency). Not yet confirmed by the owner; assumed as the default. |
+| Licence | MIT (matches every Python dependency). Confirmed by the owner on 2026-12-04. |
 | Install | A Homebrew tap replaces `install.sh` copying files. |
 | Switchable models | The summary step only. Transcription and diarization stay local (Whisper on MLX, pyannote). |
 | Summary backends | Four, all in the first public version: OpenAI-compatible endpoint, Anthropic API, `claude` CLI, in-process MLX. |
@@ -195,7 +195,7 @@ Phase 0: a search of every tracked file for the employer, client, project and co
 ## Follow-ups
 
 - ~~Owner: check the employer's position on publishing this before phase 3.~~ Settled 2026-12-04: the owner's own work.
-- Owner: confirm MIT, and confirm the example names in tests and docs are invented.
+- ~~Owner: confirm MIT, and confirm the example names in tests and docs are invented.~~ Settled 2026-12-04: MIT stays; "Ana" and "Rui" are invented.
 - ~~Decide the public repository name.~~ Settled 2026-12-04: `github.com/lockemind/clara`. Nothing is pushed there without the owner's explicit permission for that push.
 - Decide whether to publish only after phase 2. The config format, the JSON contract, the `SUMMARY` values and flags, and the transcript front matter are free to break now and become compatibility promises once published; phases 1 and 2 settle them.
 - ~~Check that a tap can build the venv and that the Swift app builds without Xcode.~~ Done as desk research; see *Packaging spikes*. Both hold, with the `clara setup` shape for the venv.
