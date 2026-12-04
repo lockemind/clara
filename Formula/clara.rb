@@ -1,5 +1,6 @@
 # Clara's Homebrew formula. This repo is also the tap:
 #   brew tap lockemind/clara https://github.com/lockemind/clara
+#   brew trust lockemind/clara
 #   brew install clara
 #   clara setup
 # The code goes in Homebrew's folder (libexec); `clara setup` builds the Python environment, models

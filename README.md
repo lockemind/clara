@@ -25,6 +25,7 @@ New here? [HOW-IT-WORKS.md](HOW-IT-WORKS.md) explains the whole system in plain 
 
 ```bash
 brew tap lockemind/clara https://github.com/lockemind/clara
+brew trust lockemind/clara          # Homebrew loads formulae from a tap only once you trust it
 brew install clara
 brew install --cask blackhole-2ch   # the virtual audio device that captures the call; asks for your password
 clara setup
