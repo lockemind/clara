@@ -14,6 +14,7 @@ Records calls on macOS (mic + call audio as two tracks) and transcribes them on-
 - `clara_setup.py`: `clara setup`, which asks how summaries are written and edits `config.toml` line by line.
 - `tests/test_transcribe.py`, `tests/test_clara_config.py`, `tests/test_clara_status.py`, `tests/test_clara_providers.py`, `tests/test_clara_setup.py`: unit tests for the pure logic, the config, the status, the providers and setup (whose golden tests pin the text the SwiftBar plugin parses).
 - `Formula/clara.rb`: the Homebrew formula; this repo is also the tap (ARCHITECTURE §2, "Homebrew", for testing it locally and releasing). Never push or tag without the owner's permission.
+- `CONTRIBUTING.md` and `.github/workflows/ci.yml`: how others work on Clara, and the checks CI runs on every push (keep the two in step with the Testing section below).
 - `openspec/`: OpenSpec specs (`specs/`, what Clara does) and changes (`changes/`, proposed behaviour changes).
 - `docs/initiatives/`: investigations and plans (see below).
 
