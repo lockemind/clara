@@ -216,7 +216,7 @@ First full CI runs on a clean Mac, 2026-12-04: the first failed 23 command-line 
 - Decide whether to publish only after phase 2. The config format, the JSON contract, the `SUMMARY` values and flags, and the transcript front matter are free to break now and become compatibility promises once published; phases 1 and 2 settle them.
 - ~~Check that a tap can build the venv and that the Swift app builds without Xcode.~~ Done as desk research; see *Packaging spikes*. Both hold, with the `clara setup` shape for the venv.
 - ~~Before phase 3: produce a full lock file (torch and torchaudio are unpinned today)~~ Done 2026-12-04 (`lock-dependencies`): `requirements.lock`, hash-checked, made by `scripts/lock.sh` with `uv`. Still to do: try `brew install` of a draft formula plus `clara setup` on a clean user account.
-- Before phase 4: decide how the app keeps its microphone grant across upgrades (a self-signed certificate is the candidate), and test it, since ad hoc signing loses the grant on every rebuild.
+- ~~Before phase 4: decide how the app keeps its microphone grant across upgrades~~ Done 2026-12-04 ([mic-permission-signing](2026-12-04-mic-permission-signing.md)): ad hoc rebuilds lose it; a self-signed certificate keeps it; a child recorder gets the app's grant, so the launchd workaround can go.
 - Decide whether English and Portuguese stay the default languages or setup asks.
 - Not planned, noted for later: `voices.json` should record which model made each embedding, or a future diarization model change silently invalidates the library.
 - Not planned: switchable transcription or diarization. Revisit only with a concrete need, since the two-track design keeps diarization local whatever the ASR provider.
