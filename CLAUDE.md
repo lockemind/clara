@@ -50,6 +50,7 @@ A new Python dependency goes into `requirements.txt` (pinned) **and** has to be 
 - **Before an audio test** (it switches the system output and plays sound), ask whether the owner is on a call.
 - **Checks the agent can't run:** find a stand-in it can (the menu's launchd start instead of clicking the menu; a recording in Bluetooth call mode instead of a real call). What still needs the owner goes in an "Owner checks" list without checkboxes, and into the change's follow-ups when it is archived.
 - **Test helpers:** `scripts/test-env.sh` sets up a temp app folder and config for end-to-end checks; `scripts/tone-check.py` measures a session's tracks after a tone test.
+- **Guard rails** (`.claude/settings.json`): file tools can't read or write `~/Calls` or the owner's config and voices, or change the settings, hooks or `~/Backups`. `.claude/hooks/guard-shell.py` blocks shell commands that name `~/Calls` or `~/.config/clara` (except `eval/`), run `clara start|stop|process|import|summarize|name|setup` without a temp `XDG_CONFIG_HOME`, read Keychain items, or rewrite git history. It ignores quoted text and heredocs except for paths, so edit docs that mention `~/Calls` with the Edit tool. When it blocks something legitimate, say so and ask the owner; don't work around it. Each commit is copied to `~/Backups/clara.git` by a post-commit hook.
 
 ## Lessons already paid for
 
