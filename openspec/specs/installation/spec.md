@@ -40,7 +40,7 @@ Verified by: manual
 
 ### Requirement: Isolated Python environment
 
-`install.sh` SHALL create `~/.local/share/clara/venv` with Python 3.12 if missing and install `requirements.lock` into it, every package at its locked version, refusing any package file whose hash differs from the locked one. Re-running SHALL reuse the venv.
+`clara setup` SHALL create `~/.local/share/clara/venv` with Python 3.12 if missing and install `requirements.lock` into it, every package at its locked version, refusing any package file whose hash differs from the locked one. Re-running SHALL reuse the venv. `install.sh` runs it.
 
 Verified by: manual
 
@@ -58,7 +58,7 @@ Verified by: manual
 
 ### Requirement: Starter config is written once
 
-`install.sh` SHALL write a commented `config.toml` that lists every key with its default, `SUMMARY` commented out and every other key set, only when the config folder has neither `config.toml` nor an old `config`. An existing `config.toml` SHALL never be overwritten. When only an old `config` exists, `install.sh` SHALL leave it unchanged, write no `config.toml`, and say that the settings must be moved to `config.toml` by hand.
+`clara setup` SHALL write a commented `config.toml` that lists every key with its default, `SUMMARY` commented out and every other key set, only when the config folder has neither `config.toml` nor an old `config`. An existing `config.toml` SHALL never be overwritten. When only an old `config` exists, it SHALL leave it unchanged, write no `config.toml`, and say that the settings must be moved to `config.toml` by hand.
 
 Verified by: unit, `TemplateTest`; manual
 
@@ -76,7 +76,7 @@ Verified by: unit, `TemplateTest`; manual
 
 ### Requirement: Models are downloaded at install
 
-`install.sh` SHALL run the transcriber's warmup so the models are downloaded once and later runs work offline. A failed warmup SHALL NOT fail the install.
+`clara setup` SHALL run the transcriber's warmup when the Whisper model is not downloaded, so the models are downloaded once and later runs work offline. A failed warmup SHALL NOT fail setup or the install.
 
 Verified by: manual
 
@@ -86,7 +86,7 @@ Verified by: manual
 
 ### Requirement: Menu bar plugin when SwiftBar is installed
 
-When SwiftBar is installed, `install.sh` SHALL link `clara-menu.sh` into SwiftBar's plugin folder as `clara.5s.sh`, using `~/.local/share/clara/menubar` as the plugin folder if SwiftBar has none.
+When SwiftBar is installed, `clara setup` SHALL link `clara-menu.sh` into SwiftBar's plugin folder as `clara.5s.sh`, using `~/.local/share/clara/menubar` as the plugin folder if SwiftBar has none.
 
 Verified by: manual
 
@@ -146,7 +146,7 @@ Verified by: manual
 
 ### Requirement: Updating the installed copy
 
-`./install.sh --update` SHALL copy the app files, build the audio helper and record the version, and install the Python packages only when `requirements.lock` differs from the one last installed. It SHALL skip Homebrew, the models, the menu plugin and the summary question. Without an existing install, it SHALL say to run `./install.sh` and exit 1 having changed nothing.
+`./install.sh --update` SHALL copy the app files, build the audio helper, record the version, then run `clara setup --environment`, so the Python packages are installed only when `requirements.lock` differs from the one the venv was built from. It SHALL skip Homebrew and the summary question. Without an existing install, it SHALL say to run `./install.sh` and exit 1 having changed nothing.
 
 Verified by: manual
 
@@ -161,3 +161,35 @@ Verified by: manual
 #### Scenario: Nothing installed yet
 - **WHEN** the app folder or its venv doesn't exist and the user runs `./install.sh --update`
 - **THEN** it prints `Clara is not installed yet: run ./install.sh first` and exits 1
+
+### Requirement: Setup prepares the environment
+
+`clara setup` SHALL first prepare the environment, running only the steps that are missing: the venv, the locked packages, the starter config, the models and the menu plugin. `clara setup --environment` SHALL do only that, ask nothing and work without a terminal. A step that fails SHALL say why; only a failed venv or package step SHALL stop setup.
+
+Verified by: manual
+
+#### Scenario: Nothing installed yet
+- **WHEN** the code is in place but `~/.local/share/clara/venv` doesn't exist and the user runs `clara setup --environment`
+- **THEN** the venv is created, the locked packages are installed, `pip check` is clean, and the command exits 0
+
+#### Scenario: Already prepared
+- **WHEN** the venv matches the lock, the config and models exist and the plugin is linked, and the user runs `clara setup --environment`
+- **THEN** it installs, writes and downloads nothing, and exits 0
+
+#### Scenario: No terminal
+- **WHEN** `clara setup` (without `--environment`) runs with stdin not a terminal
+- **THEN** it prepares the environment, then prints "clara setup asks questions: run it in a terminal." and exits 1
+
+### Requirement: The code finds itself
+
+`clara` and the menu plugin SHALL run the code in the folder their own files are in, following links, and SHALL use the venv in `~/.local/share/clara/venv` wherever the code is. A command that needs the venv when it is missing SHALL say to run `clara setup`.
+
+Verified by: manual
+
+#### Scenario: Code in another folder
+- **WHEN** Clara's files are in a folder other than `~/.local/share/clara`, reached through a link on the `PATH`
+- **THEN** `clara doctor` checks that folder's transcriber and audio helper and the venv in `~/.local/share/clara`
+
+#### Scenario: Venv missing
+- **WHEN** the venv doesn't exist and the user runs `clara devices`
+- **THEN** it prints that Clara isn't set up and to run `clara setup`, and exits 1

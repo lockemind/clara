@@ -2,7 +2,7 @@
 # test-env.sh DIR — a throwaway Clara for end-to-end checks of the repo's files, without
 # installing them or touching ~/Calls and ~/.config/clara (CLAUDE.md, "Testing").
 #
-# Makes DIR/app (symlinks to the repo's files, the installed venv, clara-audio built from the
+# Makes DIR/app (symlinks to the repo's files, clara-audio built from the
 # repo), DIR/xdg/clara/config.toml (a copy of your config with CALLS_DIR = DIR/calls,
 # SUMMARY = "off" and KEEP_AUDIO = true) and DIR/env, which sets CLARA_APP_DIR and XDG_CONFIG_HOME:
 #
@@ -15,10 +15,9 @@ dir="$(mkdir -p "$1" && cd "$1" && pwd)"
 conf="${XDG_CONFIG_HOME:-$HOME/.config}/clara/config.toml"
 
 mkdir -p "$dir/app" "$dir/xdg/clara" "$dir/calls"
-for f in clara clara-menu.sh record.py transcribe.py clara_config.py clara_status.py clara_providers.py clara_setup.py; do
+for f in clara clara-menu.sh record.py transcribe.py clara_config.py clara_status.py clara_providers.py clara_setup.py requirements.lock; do
   ln -sf "$repo/$f" "$dir/app/$f"
 done
-ln -sfn "$HOME/.local/share/clara/venv" "$dir/app/venv"
 swiftc -O "$repo/clara-audio.swift" -o "$dir/app/clara-audio"
 
 # Your settings, minus the keys that would reach real data or send a transcript off the Mac.

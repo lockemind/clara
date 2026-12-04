@@ -18,7 +18,7 @@ Records calls on macOS (mic + call audio as two tracks) and transcribes them on-
 
 ## The repo is not what runs
 
-`install.sh` copies `clara`, `clara-menu.sh`, `record.py`, `transcribe.py`, `clara_config.py`, `clara_status.py`, `clara_providers.py` and `clara_setup.py` into `~/.local/share/clara/`, which has its own venv, builds `clara-audio` there from `clara-audio.swift`, and records the version and commit in `installed-version`. `~/.local/bin/clara` points there. After changing a file, update the installed copy (not during a recording), or the user's next call still runs the old code:
+`install.sh` copies `clara`, `clara-menu.sh`, `record.py`, `transcribe.py`, `clara_config.py`, `clara_status.py`, `clara_providers.py` and `clara_setup.py` into `~/.local/share/clara/`, runs `clara setup --environment` (the venv in `~/.local/share/clara/venv`, models, menu link; the code can live elsewhere, as with Homebrew), builds `clara-audio` there from `clara-audio.swift`, and records the version and commit in `installed-version`. `~/.local/bin/clara` points there. After changing a file, update the installed copy (not during a recording), or the user's next call still runs the old code:
 
 ```bash
 ./install.sh --update   # app files, audio helper, version; Python packages only if requirements.lock changed
@@ -31,7 +31,7 @@ Don't copy files by hand: `clara --version` would then name a commit that isn't 
 - Unit tests: `~/.local/share/clara/venv/bin/python -m unittest discover tests` (there's no pytest).
 - `bash -n clara` after editing the CLI.
 - **Test recording without touching `~/Calls`:** point `XDG_CONFIG_HOME` at a temp dir whose `clara/config.toml` is a copy of `~/.config/clara/config.toml` with `CALLS_DIR` set to a temp dir and `SUMMARY = "off"`. Environment variables such as `CALLS_DIR=…` are ignored; only the file counts. Then run `clara start --no-summary test`, play audio with `afplay`/`say`, and `clara stop`. `clara stop` switches the output back; if a test left it elsewhere, run `~/.local/share/clara/clara-audio stop "<headset UID or name>"` (`clara-audio list` shows both).
-- **Test the repo's files without installing them:** make a temp folder with symlinks to `clara`, `clara-menu.sh`, `record.py`, `transcribe.py`, `clara_config.py`, `clara_status.py`, `clara_providers.py`, `clara_setup.py`, and `venv` → `~/.local/share/clara/venv`, plus `clara-audio` built into it with `swiftc -O`, then run `CLARA_APP_DIR=<folder> XDG_CONFIG_HOME=<temp> ./clara …` (the menu honours `CLARA_APP_DIR` too).
+- **Test the repo's files without installing them:** make a temp folder with symlinks to `clara`, `clara-menu.sh`, `record.py`, `transcribe.py`, `clara_config.py`, `clara_status.py`, `clara_providers.py`, `clara_setup.py` and `requirements.lock`, plus `clara-audio` built into it with `swiftc -O`, then run `CLARA_APP_DIR=<folder> XDG_CONFIG_HOME=<temp> ./clara …` (the menu honours `CLARA_APP_DIR` too). `scripts/test-env.sh` does this. The venv stays `~/.local/share/clara/venv`; to test `clara setup` itself, set `CLARA_DATA_DIR` to a temp folder too, and point `CLARA_APP_DIR` at the installed folder so the menu link it checks is the real one, unchanged.
 - To check audio capture, play a known 1 kHz tone (`ffmpeg -f lavfi -i "sine=f=1000:d=10"`) and check the duration and cuts in `others.wav` with `scripts/tone-check.py <session>`. Comparing the lengths of `me.wav` and `others.wav` also catches dropped samples.
 
 ## Data on the user's machine

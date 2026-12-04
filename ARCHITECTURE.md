@@ -61,8 +61,12 @@ Runtime dependencies:
 Installed layout:
 
 ```
-~/.local/share/clara/              # app: clara, clara-menu.sh, clara-audio (built), record.py, transcribe.py, clara_config.py, clara_status.py, clara_providers.py, clara_setup.py, venv/,
-                                   #   installed-version ("clara 0.1.0 (<commit>, installed <date>)"), requirements.lock (as last installed, for --update)
+~/.local/share/clara/              # app: clara, clara-menu.sh, clara-audio (built), record.py, transcribe.py, clara_config.py, clara_status.py, clara_providers.py, clara_setup.py,
+                                   #   requirements.lock, installed-version ("clara 0.1.0 (<commit>, installed <date>)")
+                                   # and the environment: venv/ (with the requirements.lock it was built from), menubar/
+                                   # The code may live elsewhere (a Homebrew folder): clara and the menu run the code beside
+                                   # their own file, following links, and always use the venv here (CLARA_APP_DIR and
+                                   # CLARA_DATA_DIR move them, for tests)
 ~/.local/bin/clara                 # symlink → app/clara
 ~/.config/clara/config.toml        # config (TOML), see §6
 ~/.config/clara/voices.json        # known voices
@@ -172,7 +176,7 @@ Folder naming: `YYYY-MM-DD_HHMM_<slug>`. The slug is the lowercase title with no
 | `clara name CALL WHO NAME` | Renames a speaker in a transcript and saves their voice (5.4) |
 | `clara voices` | Lists the known voices and how many samples each has |
 | `clara summarize CALL [--private\|--cloud] [--overwrite] [--allow-cloud] [--background]` | Writes `<call>.summary.md` (5.9). Without a mode flag it uses `SUMMARY`; when that is `off` or not chosen it prints "Choose a summary: add --private (on this Mac) or --cloud." and exits 1 (`transcribe.py` refuses mode `off`). The checks run in this order: a summary file or a path outside `CALLS_DIR` exits 1; an existing summary without `--overwrite` exits 4 (also in a terminal); a cloud summary of a call recorded `local`, `off` or unknown exits 3 unless the cloud slot stays on this Mac, `--allow-cloud` is given, or you answer `y` to the `Send it to <destination> anyway? [y/N]` question in a terminal. `--background` returns after the checks and writes the summary in a detached process |
-| `clara setup` | Asks, in a terminal, for the summary mode and that slot's provider, model and base URL, and sets those keys in `config.toml` (5.9). Exits 1 without a terminal, on a refused consent and on Ctrl-D, changing nothing |
+| `clara setup [--environment]` | First prepares what Clara needs besides its code, each step only when missing: the venv in `~/.local/share/clara/venv` (Python 3.12), `requirements.lock` when it differs from the copy recorded inside the venv (`--require-hashes --no-deps`, then `pip check`), the starter `config.toml`, the Whisper model, and the SwiftBar plugin link. `--environment` stops there, asks nothing and works without a terminal; `install.sh` runs it. Then it asks, in a terminal, for the summary mode and that slot's provider, model and base URL, and sets those keys in `config.toml` (5.9). Exits 1 without a terminal, on a refused consent and on Ctrl-D, changing nothing |
 | `clara devices` | Lists the input devices the recorder can open (`record.py --list`), one exact name per line with the system default marked, to copy into `MIC_DEVICE` or `CAPTURE_DEVICE` |
 | `clara doctor` | Checks ffmpeg, the capture and mic devices (with `record.py --check`: ✓ only for a name the recorder opens exactly as written), the audio helper (when `SWITCH_OUTPUT` is on, followed by a `·` line from `clara-audio describe` naming the output the next call is heard on; it never builds, deletes or switches a device), the installed transcriber, the installed version (a `·` line that never fails it), the Whisper model, the speaker model named by `DIARIZATION_MODEL` (when `DIARIZE` is on) and each summary slot's provider through `clara_providers.py --check cloud local` (5.9). Exits non-zero if anything is missing; a summary slot fails it only when `SUMMARY` uses that slot |
 | `clara --version`, `clara version` | Prints `installed-version`, written by `install.sh`, without reading the config; exits 1 with "version unknown" for an install from before versions |
