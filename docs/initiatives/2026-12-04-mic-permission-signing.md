@@ -19,7 +19,7 @@ A probe app built like the formula would build the menu app (`swiftc`, a hand-ma
 
 - **Ad hoc signing loses the grant on every rebuild**, as expected: macOS forgot the permission and asked again. With Homebrew building from source, every upgrade would ask; a user who missed or denied the prompt would record silence.
 - **A self-signed certificate keeps the grant across rebuilds.** The certificate (`CN=Clara Local Signing`, code-signing key usage) is *not trusted* by macOS (`CSSMERR_TP_NOT_TRUSTED`, "0 valid identities"), and `codesign` signs with it anyway; no admin trust step was needed.
-- **Using the certificate's private key asked for the login keychain password** once, when signing (the owner reported one password prompt). It can be allowed permanently ("Always Allow"), or the key imported with access for `codesign` only, which this test did with `-T /usr/bin/codesign`; whether that avoids the prompt on a fresh import wasn't separated from the first prompt.
+- **Using the certificate's private key asks for the login keychain password at each signing**: the owner saw one password prompt for the first certificate build and one more for the rebuild, even though the key was imported with access for `codesign` (`-T /usr/bin/codesign`). "Always Allow" in that prompt is expected to stop it; not tested. So `clara setup` signing after every upgrade would ask for the password each time unless the key's access is set up to avoid it.
 - **A child process gets the app's grant.** In every run, Clara's Python recorder started by the app recorded real audio, with no prompt of its own: macOS attributes a child's microphone use to the responsible app. So the menu app can start the recorder directly, and the launchd workaround (needed because SwiftBar can't hold a microphone grant) can go. Checked with the app launched by `open`; a login item launches the same way.
 - Run 3's own recording was 56 % non-zero against about 99 % elsewhere, most likely zeros while the input started; the child's was 100 %. Not a permission effect.
 
@@ -33,10 +33,10 @@ None to Clara. The probe, its build script and the certificate config stayed in 
 
 ## Verification
 
-The table above, from the probe's log; prompts confirmed by the owner (two microphone prompts for runs 1 and 2, one password prompt for the first certificate signing). After cleanup, `security find-identity -p codesigning` lists no "Clara Local Signing" identity.
+The table above, from the probe's log; prompts confirmed by the owner (two microphone prompts for runs 1 and 2, then for the certificate builds one microphone prompt and one keychain password prompt per signing). After cleanup, `security find-identity -p codesigning` lists no "Clara Local Signing" identity.
 
 ## Follow-ups
 
 - **Phase 4 design:** the formula builds the menu app; `clara setup` creates a per-user self-signed code-signing certificate once (in the login keychain, `codesign`-only access) and signs the app with it, so upgrades keep the microphone permission. Expect one keychain prompt the first time. The app starts the recorder directly; the launchd workaround goes.
-- Check whether the certificate's keychain prompt recurs on each `clara setup` signing, and whether a login item launch behaves like `open` (expected).
+- The keychain prompt recurs at each signing (owner, run 4). Phase 4 must avoid asking for the password after every upgrade: test "Always Allow", or setting the key's partition list once (`security set-key-partition-list -S apple-tool:,apple:,codesign:`, which itself asks for the password once). Also check that a login item launch behaves like `open` (expected).
 - Remove "ClaraMicProbe" from System Settings → Microphone if it's listed.
