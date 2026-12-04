@@ -1,6 +1,6 @@
 # Path to a public Clara
 
-**Status:** open (phase 0 done; phase 1 done 2026-11-30: `toml-config`, `status-json` and the notification-quoting bugfix installed and archived; phase 2 done 2026-12-03: `summary-providers` installed and archived, with `SUMMARY` off until `clara setup` and four providers; 2026-12-04: `auto-call-output` installed and archived, so the manual Multi-Output Device step and `switchaudio-osx` are gone; phases 3 to 5 not started)
+**Status:** open (phase 0 done; phase 1 done 2026-11-30: `toml-config`, `status-json` and the notification-quoting bugfix installed and archived; phase 2 done 2026-12-03: `summary-providers` installed and archived, with `SUMMARY` off until `clara setup` and four providers; 2026-12-04: `auto-call-output` installed and archived, so the manual Multi-Output Device step and `switchaudio-osx` are gone; phases 3 to 5 not started; 2026-12-04: `lockemind/clara` public, `v0.1.0` tagged, formula checksum filled and checked by installing from GitHub through a local tap)
 
 ## Problem
 

@@ -9,7 +9,7 @@ class Clara < Formula
   homepage "https://github.com/lockemind/clara"
   # Filled in at each release (ARCHITECTURE §2, "Releasing"): the tag's archive and its checksum.
   url "https://github.com/lockemind/clara/archive/refs/tags/v0.1.0.tar.gz"
-  sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+  sha256 "b2dcf70b460e2d3d0559df44e8cd7cf5489761a54870ebbd37454bd37ec6f15c"
   license "MIT"
   head "https://github.com/lockemind/clara.git", branch: "main"
 
