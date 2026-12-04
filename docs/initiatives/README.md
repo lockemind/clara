@@ -6,6 +6,7 @@ Sections: **Status** (open / done / dropped), **Problem**, **Findings**, **Chang
 
 | Date | Initiative | Status |
 |---|---|---|
+| 2026-12-04 | [Homebrew formula](../../openspec/changes/archive/2026-12-04-homebrew-formula/design.md) (OpenSpec change); follow-ups: first release (owner's permission to tag and push), install on a clean user account | done (follow-ups open) |
 | 2026-12-04 | [clara setup prepares the environment](../../openspec/changes/archive/2026-12-04-setup-environment/design.md) (OpenSpec change) | done |
 | 2026-12-04 | [Hash-checked dependency lock](../../openspec/changes/archive/2026-12-04-lock-dependencies/design.md) (OpenSpec change) | done (follow-ups open) |
 | 2026-12-04 | [Installed version and `install.sh --update`](../../openspec/changes/archive/2026-12-04-add-version/design.md) (OpenSpec change) | done |

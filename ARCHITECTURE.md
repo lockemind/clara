@@ -75,6 +75,12 @@ Installed layout:
 ~/Calls/.raw/                      # in-flight sessions, lock, process.log
 ```
 
+**Homebrew.** The repo is also a tap (`Formula/clara.rb`): `brew tap lockemind/clara https://github.com/lockemind/clara`, `brew install clara`, then `clara setup`. The formula puts the app files and `requirements.lock` in `$(brew --prefix)/opt/clara/libexec`, builds `clara-audio` there with `swiftc`, writes `installed-version` as `clara <version> (Homebrew, installed <date>)`, and depends on `ffmpeg` and `python@3.12` (Apple Silicon, macOS 14+). Its `bin/clara` is a small script that sets `CLARA_APP_DIR` to the `opt` path and runs `libexec/clara`: a plain link would resolve to the versioned Cellar folder, which `brew upgrade` deletes, and the menu link `clara setup` makes would break. BlackHole is a cask, which a formula can't depend on, so the formula's notes say to install it. The venv, models and menu link come from `clara setup`, as with `install.sh` (`~/.local/share/clara`).
+
+**Releasing** (only with the owner's permission, since it publishes): set `VERSION`, commit, tag `vX.Y.Z`, push the tag; compute `shasum -a 256` of `https://github.com/lockemind/clara/archive/refs/tags/vX.Y.Z.tar.gz`; set the formula's `url` and `sha256`, commit, push. Homebrew reads the formula from the default branch, so the formula update can follow the tag.
+
+**Testing the formula locally** without publishing: `brew tap-new --no-git lockemind/clara`, copy the formula in with `url "file://<git archive of HEAD>"` and its checksum, `HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 brew install --build-from-source lockemind/clara/clara`, then `brew uninstall clara` and `brew untap lockemind/clara`. Don't set `HOMEBREW_NO_INSTALL_FROM_API` (it clones the 1.5 GB homebrew/core tap), and expect `brew uninstall` to remove dependencies nothing else needs.
+
 ---
 
 ## 3. End-to-end flow
