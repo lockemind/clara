@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(~/Calls/**)",
+      "Edit(~/Calls/**)",
+      "Write(~/Calls/**)",
+      "Edit(~/.config/clara/config.toml)",
+      "Write(~/.config/clara/config.toml)",
+      "Edit(~/.config/clara/voices.json)",
+      "Write(~/.config/clara/voices.json)",
+      "Read(~/.config/clara/voices.json)"
+    ]
+  }
+}

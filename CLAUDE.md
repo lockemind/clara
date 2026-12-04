@@ -33,7 +33,7 @@ A new Python dependency goes into `requirements.txt` (pinned) **and** has to be 
 - `bash -n clara` after editing the CLI.
 - **Test recording without touching `~/Calls`:** point `XDG_CONFIG_HOME` at a temp dir whose `clara/config.toml` is a copy of `~/.config/clara/config.toml` with `CALLS_DIR` set to a temp dir and `SUMMARY = "off"`. Environment variables such as `CALLS_DIR=…` are ignored; only the file counts. Then run `clara start --no-summary test`, play audio with `afplay`/`say`, and `clara stop`. `clara stop` switches the output back; if a test left it elsewhere, run `~/.local/share/clara/clara-audio stop "<headset UID or name>"` (`clara-audio list` shows both).
 - **Test the repo's files without installing them:** make a temp folder with symlinks to `clara`, `clara-menu.sh`, `record.py`, `transcribe.py`, `clara_config.py`, `clara_status.py`, `clara_providers.py`, `clara_setup.py`, and `venv` → `~/.local/share/clara/venv`, plus `clara-audio` built into it with `swiftc -O`, then run `CLARA_APP_DIR=<folder> XDG_CONFIG_HOME=<temp> ./clara …` (the menu honours `CLARA_APP_DIR` too).
-- To check audio capture, play a known 1 kHz tone (`ffmpeg -f lavfi -i "sine=f=1000:d=10"`) and check the duration and cuts in `others.wav`. Comparing the lengths of `me.wav` and `others.wav` also catches dropped samples.
+- To check audio capture, play a known 1 kHz tone (`ffmpeg -f lavfi -i "sine=f=1000:d=10"`) and check the duration and cuts in `others.wav` with `scripts/tone-check.py <session>`. Comparing the lengths of `me.wav` and `others.wav` also catches dropped samples.
 
 ## Data on the user's machine
 
@@ -41,6 +41,15 @@ A new Python dependency goes into `requirements.txt` (pinned) **and** has to be 
 - Config: `~/.config/clara/config.toml` (TOML; overrides the defaults in `clara_config.py`). An old bash `~/.config/clara/config` may still sit beside it: it is no longer read, and Clara never touches it. Known voices: `~/.config/clara/voices.json`.
 - Treat transcripts and audio as private: read them locally, and never send them to an external service unless the user asks. Some calls must stay local only; check memory before sending one anywhere.
 - **Cloud summaries send a transcript off the Mac.** Never trigger one while testing unless the task asks for it: test with `SUMMARY = "off"`, `--private`, a stub `openai-compatible` server on 127.0.0.1, or the providers' stubbed unit tests. Never put an API key in `config.toml`, a command line or a log; keys live in the Keychain (service `clara`) or `CLARA_*` variables. `clara doctor` must never contact a non-loopback host.
+
+## Working mode
+
+- **The plan drives the work.** [docs/initiatives/2026-11-20-public-release-path.md](docs/initiatives/2026-11-20-public-release-path.md) is the roadmap. When asked for "next", take its next open item, propose it as an OpenSpec change, and list the owner's decisions. Once they are answered, apply, verify and archive without stopping between steps.
+- **Stop and ask only for:** a decision that is the owner's, anything that would write to `~/Calls` or `~/.config/clara` (except `~/.config/clara/eval/`), anything that sends data off the Mac, and a check that needs the owner (a real call, hardware).
+- **Ask in one line per decision, with a recommended default:** `Licence: MIT? (default: yes)`. Group them; never bury a question in prose. An unanswered default holds only when it is easy to reverse.
+- **Before an audio test** (it switches the system output and plays sound), ask whether the owner is on a call.
+- **Checks the agent can't run:** find a stand-in it can (the menu's launchd start instead of clicking the menu; a recording in Bluetooth call mode instead of a real call). What still needs the owner goes in an "Owner checks" list without checkboxes, and into the change's follow-ups when it is archived.
+- **Test helpers:** `scripts/test-env.sh` sets up a temp app folder and config for end-to-end checks; `scripts/tone-check.py` measures a session's tracks after a tone test.
 
 ## Lessons already paid for
 
@@ -53,7 +62,7 @@ A new Python dependency goes into `requirements.txt` (pinned) **and** has to be 
 
 ## Conventions
 
-- Conventional commits with a scope: `fix(clara): …`, `feat(transcribe): …`, `docs: …`. Separate concerns go in separate commits. Commit only when asked.
+- Conventional commits with a scope: `fix(clara): …`, `feat(transcribe): …`, `docs: …`. Separate concerns go in separate commits. Commit each finished step yourself (a task group, a verification, an archive) without asking; there is no remote, so never push.
 - Behaviour changes go through an OpenSpec change: the `openspec-propose` → `openspec-apply-change` → `openspec-verify-change` → `openspec-archive-change` skills (archiving updates `openspec/specs/`). Run `openspec validate --all --strict` before committing. Also update README.md, ARCHITECTURE.md and HOW-IT-WORKS.md where they describe the behaviour.
 - Match the existing style: short comments that explain *why*, small functions, stdlib first.
 - Each change uses a schema. When the user asks for a change without naming one, ask which fits:
