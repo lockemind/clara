@@ -49,4 +49,8 @@ Installs keep using the venv's pip, so users need nothing new. `scripts/lock.sh`
 
 ## Findings & wrong turns
 
-_Filled in during apply._
+- *Wrong turn:* the first `uv pip compile` failed as unsatisfiable: with `--python-platform aarch64-apple-darwin` alone, uv targets an older macOS than the oldest `mlx` wheel (macOS 14). `scripts/lock.sh` sets `MACOSX_DEPLOYMENT_TARGET=14.0`; the failed run left only the unhashed seed, which the checks caught (no entry had a hash).
+- **The lock:** 122 packages, each at the version `pip freeze` showed in the working venv, every one with hashes (2,944 in all, covering each package's published files). A second `scripts/lock.sh` run after editing a comment in `requirements.txt` left the lock byte-for-byte unchanged.
+- **Fresh venv from the lock** (scratchpad, Homebrew Python 3.12): 43 s with `--require-hashes --no-deps`, mostly from pip's cache; `pip check` clean; `pip freeze` identical to the working venv's; 311 unit tests pass with it.
+- **Real install:** the first `--update` installed the lock (no saved lock yet), `pip check` clean, `pip freeze` unchanged; the second said "Python packages unchanged". The old saved `requirements.txt` is removed from the app folder.
+- **End to end:** the 3 s test recording ran 8 minutes because the Mac went into idle sleep a few seconds after `clara start` (power log: sleep 11:47:02, wake 11:55:27, `clara stop` 11:55:28); the transcript was then written in under a second. Not caused by this change. It shows the recorder holds no sleep assertion of its own (transcription runs under `caffeinate`); call apps normally keep the Mac awake during a call. Follow-up: consider `caffeinate -i` around the recorder.

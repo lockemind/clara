@@ -14,5 +14,5 @@
 ## 3. Integration
 
 - [x] 3.1 Run the unit tests with `~/.local/share/clara/venv/bin/python -m unittest discover tests`, `bash -n install.sh`, `openspec validate --all --strict`; all pass.
-- [ ] 3.2 Not during a recording, run `./install.sh --update` on the real install: it installs the lock once (no saved lock yet), `pip check` is clean, `pip freeze` is unchanged from before, and a second `--update` says the packages are unchanged; `clara doctor` says "All good.".
-- [ ] 3.3 End to end on a temp env from `scripts/test-env.sh` with `SWITCH_OUTPUT = false`: `clara start --no-summary lock`, 3 s, `clara stop` → a transcript appears in the temp `CALLS_DIR`.
+- [x] 3.2 Not during a recording, run `./install.sh --update` on the real install: it installs the lock once (no saved lock yet), `pip check` is clean, `pip freeze` is unchanged from before, and a second `--update` says the packages are unchanged; `clara doctor` says "All good.".
+- [x] 3.3 End to end on a temp env from `scripts/test-env.sh` with `SWITCH_OUTPUT = false`: `clara start --no-summary lock`, 3 s, `clara stop` → a transcript appears in the temp `CALLS_DIR`.
