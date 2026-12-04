@@ -19,7 +19,10 @@ shells() { local f; for f in clara clara-menu.sh install.sh scripts/test-env.sh 
 cd "$repo" || exit 1
 echo "Checking $(git rev-parse --short HEAD 2>/dev/null || echo "$repo")"
 [[ -x "$py" ]] || { echo "  No Python environment at $py: run ./install.sh first."; exit 1; }
-step "unit tests" "$py" -m unittest discover tests
+# An empty home, as on a clean machine (CI): a test that leans on the owner's install, config or
+# caches fails here instead of only on GitHub.
+home=$(mktemp -d); trap 'rm -rf "$home"' EXIT
+step "unit tests (empty home)" env HOME="$home" "$py" -m unittest discover tests
 step "shell syntax" shells
 step "audio helper builds" swiftc -O clara-audio.swift -o "${TMPDIR:-/tmp}/clara-audio-check"
 if command -v openspec >/dev/null; then step "openspec validate" openspec validate --all --strict

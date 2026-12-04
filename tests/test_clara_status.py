@@ -30,7 +30,9 @@ def dead_pid() -> int:
 
 
 class StatusCase(unittest.TestCase):
-    """A temp app folder (symlinks to this repo's files and the installed venv), config and calls folder."""
+    """A temp app folder (symlinks to this repo's files), data folder, config and calls folder. The data
+    folder's venv is the Python running the tests, so `clara` never falls back to an installed one in
+    ~/.local/share/clara: on a clean machine (CI) there is none, and these tests failed there."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -41,7 +43,9 @@ class StatusCase(unittest.TestCase):
         for name in ("clara", "clara_config.py", "clara_status.py", "transcribe.py", "clara_providers.py", "clara_setup.py"):
             if (ROOT / name).exists():
                 (self.app / name).symlink_to(ROOT / name)
-        (self.app / "venv").symlink_to(sys.prefix)
+        self.data = base / "data"
+        self.data.mkdir()
+        (self.data / "venv").symlink_to(sys.prefix)
         (self.xdg / "clara").mkdir(parents=True)
         self.config(f'CALLS_DIR = "{self.calls}"\nSUMMARY = "off"\n')
         self.raw = self.calls / ".raw"
@@ -51,7 +55,8 @@ class StatusCase(unittest.TestCase):
         (self.xdg / "clara" / "config.toml").write_text(text)
 
     def env(self):
-        return {**os.environ, "CLARA_APP_DIR": str(self.app), "XDG_CONFIG_HOME": str(self.xdg)}
+        return {**os.environ, "CLARA_APP_DIR": str(self.app), "CLARA_DATA_DIR": str(self.data),
+                "XDG_CONFIG_HOME": str(self.xdg)}
 
     def clara(self, *args):
         return subprocess.run([str(self.app / "clara"), *args], capture_output=True, text=True, env=self.env())
