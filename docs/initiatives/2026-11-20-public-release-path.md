@@ -59,7 +59,7 @@ Not checked, and only the owner can: whether the example names in tests and docs
 - **Process management.** `nohup … &`, a pid file checked with `kill -0`, a fixed `sleep 1.5` start check, and `is_running` implemented twice (bash and Python).
 - **Mic permission.** The menu starts the recorder through a temporary launchd job (`clara-menu.sh:18-48`) so the microphone grant attaches to the right process.
 - **Notifications.** Messages are interpolated into AppleScript (`clara:46`, `transcribe.py:134`). A double quote in a call title probably breaks it (inferred, not run).
-- **Audio routing.** BlackHole plus a Multi-Output Device built by hand in Audio MIDI Setup, with the system output switched by name on start and restored on stop. `clara devices` lists avfoundation names while `record.py` opens PortAudio names.
+- **Audio routing.** BlackHole plus a Multi-Output Device built by hand in Audio MIDI Setup, with the system output switched by name on start and restored on stop. `clara devices` lists avfoundation names while `record.py` opens PortAudio names. *Fixed 2026-12-04 (`fix-device-names`): both list and check through `record.py`.*
 - **Duplicated rules.** The session slug rule (`clara:109`, `transcribe.py:811-813`) and the `~/Calls` default (three places).
 
 ### Summary seam
