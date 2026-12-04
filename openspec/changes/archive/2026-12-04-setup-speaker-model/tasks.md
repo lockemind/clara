@@ -8,4 +8,4 @@
 ## 2. Docs and integration
 
 - [x] 2.1 ARCHITECTURE §4.4's `clara setup` row names both models; verify by reading.
-- [ ] 2.2 Unit tests, `bash -n clara`, `openspec validate --all --strict`; then `./install.sh --update` (not during a recording) and `clara doctor` "All good.".
+- [x] 2.2 Unit tests, `bash -n clara`, `openspec validate --all --strict`; then `./install.sh --update` (not during a recording) and `clara doctor` "All good.".
