@@ -86,9 +86,13 @@ If building "Clara Call Output" or switching to it fails, `clara start` SHALL wa
 
 Verified by: manual
 
+#### Scenario: Helper not installed
+- **WHEN** the audio helper is missing from the app folder and a recording starts
+- **THEN** stderr says the audio helper is not installed and to run `./install.sh`, a notification says the other side may not be recorded, the output is unchanged, and the call is still recorded
+
 #### Scenario: Capture device missing
 - **WHEN** `CAPTURE_DEVICE` is not installed and a recording starts
-- **THEN** stderr says "Clara Call Output" couldn't be built because "BlackHole 2ch" was not found, a notification says the other side may not be recorded, the output is unchanged, and the mic is still recorded
+- **THEN** stderr says "Clara Call Output" couldn't be built because "BlackHole 2ch" was not found, the output is unchanged, and, as before this change, the recording fails to start because the recorder can't open the capture device
 
 ## REMOVED Requirements
 

@@ -6,6 +6,7 @@ Sections: **Status** (open / done / dropped), **Problem**, **Findings**, **Chang
 
 | Date | Initiative | Status |
 |---|---|---|
+| 2026-12-04 | [Clara builds the call output](../../openspec/changes/archive/2026-12-04-auto-call-output/design.md) (OpenSpec change) | done (follow-ups open) |
 | 2026-12-03 | [Summary providers](../../openspec/changes/archive/2026-12-03-summary-providers/design.md) (OpenSpec change) | done (follow-ups open) |
 | 2026-11-30 | [Notification quoting](../../openspec/changes/archive/2026-11-30-fix-notification-quoting/investigation.md) (OpenSpec change, bugfix) | done |
 | 2026-11-30 | [Status and summarize as JSON](../../openspec/changes/archive/2026-11-30-status-json/design.md) (OpenSpec change) | done |

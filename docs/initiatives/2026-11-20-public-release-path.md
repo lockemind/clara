@@ -1,6 +1,6 @@
 # Path to a public Clara
 
-**Status:** open (phase 0 done; phase 1 done 2026-11-30: `toml-config`, `status-json` and the notification-quoting bugfix installed and archived; phase 2 done 2026-12-03: `summary-providers` installed and archived, with `SUMMARY` off until `clara setup` and four providers; phases 3 to 5 not started)
+**Status:** open (phase 0 done; phase 1 done 2026-11-30: `toml-config`, `status-json` and the notification-quoting bugfix installed and archived; phase 2 done 2026-12-03: `summary-providers` installed and archived, with `SUMMARY` off until `clara setup` and four providers; 2026-12-04: `auto-call-output` installed and archived, so the manual Multi-Output Device step and `switchaudio-osx` are gone; phases 3 to 5 not started)
 
 ## Problem
 
@@ -106,7 +106,7 @@ Two phase 3 assumptions were checked by reading docs and existing formulae, and 
 - `requirements.txt` pins only top-level packages. torch and torchaudio come in unpinned through pyannote and silero-vad, so any packaging needs a full lock file first.
 - The ML formulae that exist (`openai-whisper`, `mlx`, `mlx-lm`) are in homebrew-core and build on core's own `pytorch` and current Python, not 3.12. No tap was found that installs an ML stack from PyPI.
 
-Recommended shape: the formula installs the scripts and declares ffmpeg, switchaudio-osx and Python, and a `clara setup` command builds the venv with `uv` from a lock file. Upgrades are fast and the venv is rebuilt only when the lock changes. Open points:
+Recommended shape: the formula installs the scripts, builds the `clara-audio` helper with `swiftc`, and declares ffmpeg and Python (`switchaudio-osx` was dropped by `auto-call-output`), and a `clara setup` command builds the venv with `uv` from a lock file. Upgrades are fast and the venv is rebuilt only when the lock changes. Open points:
 - `brew uninstall` does not remove a venv that lives outside the formula's folder.
 - `brew audit --strict` may object to building the venv during install.
 - Not confirmed whether the post-install sandbox allows network access.
@@ -161,6 +161,12 @@ In this order, because the status contract and the providers both sit on the con
 - Front matter and the model attribution line record provider and model, so an existing transcript still says where its summary came from.
 - First-run setup asks for the provider instead of defaulting to cloud. `doctor` checks the chosen provider.
 - The per-call local-only choice and the consent flow keep working unchanged for whichever provider is cloud.
+
+### Between phases 2 and 3: the call output (OpenSpec change `auto-call-output`), done 2026-12-04
+
+- Clara builds "Clara Call Output" itself at each start from the output in use plus BlackHole, with the measured clock settings, and deletes it at stop. No Audio MIDI Setup step, and any headset works.
+- A Swift helper (`clara-audio`) holds the Core Audio code and is built from source by `install.sh` with the Command Line Tools' `swiftc`, which the tap will need too. `switchaudio-osx` is no longer a dependency; `CALL_OUTPUT` was removed.
+- Open: a real call app on a Bluetooth headset (the call mode was tested with a recording, not a call).
 
 ### Phase 3: packaging and going public
 

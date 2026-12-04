@@ -18,7 +18,7 @@ Verified by: none
 
 ### Requirement: Installed copy is what runs
 
-`install.sh` SHALL install `ffmpeg`, `python@3.12`, `switchaudio-osx` and BlackHole 2ch, copy `clara`, `clara-menu.sh`, `record.py`, `transcribe.py` and `clara_config.py` to `~/.local/share/clara/`, and link `~/.local/bin/clara` to the copy. Changes in the repo SHALL NOT affect `clara` until they are copied again.
+`install.sh` SHALL install `ffmpeg`, `python@3.12` and BlackHole 2ch (not `switchaudio-osx`), build the audio helper with the Command Line Tools' `swiftc`, copy the app's scripts and the built helper to `~/.local/share/clara/`, and link `~/.local/bin/clara` to the copy. Changes in the repo SHALL NOT affect `clara` until they are copied again.
 
 Verified by: manual
 
@@ -29,6 +29,14 @@ Verified by: manual
 #### Scenario: Config module installed
 - **WHEN** `install.sh` finishes
 - **THEN** `~/.local/share/clara/clara_config.py` exists beside `clara` and `transcribe.py`
+
+#### Scenario: Helper built
+- **WHEN** `install.sh` finishes on a Mac with the Command Line Tools
+- **THEN** the audio helper is in `~/.local/share/clara/` and `clara doctor` prints a ✓ line for it
+
+#### Scenario: No Command Line Tools
+- **WHEN** `swiftc` is not available
+- **THEN** `install.sh` prints "Install the Command Line Tools first: xcode-select --install" and exits 1 before copying anything
 
 ### Requirement: Isolated Python environment
 
