@@ -189,6 +189,17 @@ In this order, because the status contract and the providers both sit on the con
 - Measure it with the existing method: a 1 kHz tone, track lengths compared, gaps inside speech. Test on the wired headset, on Bluetooth, and across a device change mid-call.
 - If it holds, it becomes the default recorder on macOS 14.4 and later. BlackHole stays as a fallback for at least one release.
 
+### After the first release: a vocabulary Clara learns (OpenSpec changes; decided 2026-12-04)
+
+`PROMPT` (names and jargon passed to Whisper as its `initial_prompt`) is written by hand today. The owner wants Clara to improve it from the calls. In order, each its own change:
+
+1. **The summary suggests.** A "Possibly misheard" section lists candidates with timestamps (`"cube nettis" → Kubernetes [12:04]`); nothing changes on its own.
+2. **The user approves** with one command (`clara vocab add …`, later a menu item) into a learned vocabulary file beside `voices.json`, separate from the hand-written `PROMPT`.
+3. **Clara builds Whisper's prompt** from `PROMPT` plus the learned words, ranked by frequency and recency and capped to what Whisper reads (about 220 tokens), since a long prompt pulls the wording and feeds hallucinations on silence.
+4. **Automatic acceptance, maybe**, only after suggestions are measured on local calls (a `tuning` change).
+
+Why not automatic from the start: a wrong correction would repeat in every call, the local summary model is known to invent things, and Clara doesn't rewrite `config.toml` behind the user's back. Suggestions come only when a summary is written; a cloud summary sends nothing beyond what it already sends.
+
 ## Verification
 
 Phase 0: a search of every tracked file for the employer, client, project and colleague names, the real session name, the owner's first name, device brands, the real recording's file name and absolute home paths finds only the copyright line in `LICENSE`. That search also turned up the real recording's file name in a unit test, which the audit had missed; it now uses an invented one. Unit tests and `openspec validate --all --strict` pass. Each later phase verifies through its own OpenSpec change. Phase 3 has one extra gate: a search of every commit in this repo, content and author fields, for the names and identities listed under *What blocks publishing*.
