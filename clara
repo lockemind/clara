@@ -280,8 +280,15 @@ prepare_environment() {
 
   local cfg; cfg=$("$PY" "$APP_DIR/clara_config.py" --shell) || exit 1
   eval "$cfg"
-  if [[ ! -d "$MODEL" && ! -d "${HF_HOME:-$HOME/.cache/huggingface}/hub/models--${MODEL//\//--}" ]]; then
-    echo "→ Downloading the Whisper model (~3 GB, one time only — after this everything runs offline)"
+  # The warmup fetches both models. The speaker model is gated, so it usually arrives on a later
+  # run, after the user accepts its terms and logs in: check it too, as doctor does.
+  local hub="${HF_HOME:-$HOME/.cache/huggingface}/hub" missing=""
+  [[ -d "$MODEL" || -d "$hub/models--${MODEL//\//--}" ]] || missing="the Whisper model (~3 GB)"
+  if [[ "$DIARIZE" == true && ! -d "$DIARIZATION_MODEL" && ! -d "$hub/models--${DIARIZATION_MODEL//\//--}/snapshots" ]]; then
+    missing="${missing:+$missing and }the speaker model"
+  fi
+  if [[ -n "$missing" ]]; then
+    echo "→ Downloading $missing (one time only — after this everything runs offline)"
     "$PY" "$APP_DIR/transcribe.py" --warmup \
       || echo "  (Transcription works without it; speakers on the call are then all \"Others\".)"
   fi

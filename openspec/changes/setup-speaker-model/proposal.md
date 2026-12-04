@@ -7,7 +7,7 @@ The speaker model (`DIARIZATION_MODEL`) is gated: it downloads only after the us
 ## What Changes
 
 - `clara setup` runs the warmup when the Whisper model is missing, **or** when `DIARIZE` is on and the speaker model is missing (the same checks `clara doctor` makes).
-- Until the user has accepted the terms, each `clara setup` tries once more and prints the warmup's existing hint (accept the terms, `hf auth login`, run it again), then carries on; it never fails setup.
+- Until the user has accepted the terms, each `clara setup` tries once more and prints the warmup's hint, then carries on; it never fails setup. The hint now gives the full path of `hf` (it lives in Clara's venv, not on the `PATH`) and says to run `clara setup` again, instead of "this".
 
 ### What leaves the Mac
 
@@ -25,7 +25,7 @@ None.
 
 ## Impact
 
-- **Code:** `clara` (`prepare_environment`'s model check).
+- **Code:** `clara` (`prepare_environment`'s model check), `transcribe.py` (the warmup's hint).
 - **Config keys:** none.
 - **Docs:** README ("Telling speakers apart": step 3 becomes `clara setup`; written with the README rewrite), ARCHITECTURE §4.4 (`clara setup`'s model step).
 

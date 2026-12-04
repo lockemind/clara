@@ -1020,7 +1020,8 @@ def main() -> int:
                 diarize(np.zeros(SR, dtype=np.float32))
             except Exception as exc:
                 print(f"Speaker model not downloaded ({type(exc).__name__}). Accept its terms at "
-                      f"https://huggingface.co/{DIARIZATION_MODEL}, run: hf auth login, then this again.")
+                      f"https://huggingface.co/{DIARIZATION_MODEL}, log in with "
+                      f"{Path(sys.executable).parent / 'hf'} auth login, then run: clara setup")
                 return 1
         print("Models ready.")
         return 0
