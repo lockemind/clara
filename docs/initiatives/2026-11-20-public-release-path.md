@@ -204,6 +204,8 @@ Why not automatic from the start: a wrong correction would repeat in every call,
 
 Phase 0: a search of every tracked file for the employer, client, project and colleague names, the real session name, the owner's first name, device brands, the real recording's file name and absolute home paths finds only the copyright line in `LICENSE`. That search also turned up the real recording's file name in a unit test, which the audit had missed; it now uses an invented one. Unit tests and `openspec validate --all --strict` pass. Each later phase verifies through its own OpenSpec change. Phase 3 has one extra gate: a search of every commit in this repo, content and author fields, for the names and identities listed under *What blocks publishing*.
 
+Phase 3 gate, 2026-12-04 (53 commits, every tracked file and every added line in history): authors and committers are all the owner's GitHub no-reply address; no employer name; the owner's name only in `LICENSE`; emails only `me@example.com` in tests; no home-folder or temp paths; no hardware IDs; the only key-like string is the fake one in a test. Device names from the owner's setup (two `DELL U2518D` monitors, `Realtek USB2.0 Audio`, `Insta360 Link`, `AirPods Pro`, `Microsoft Teams Audio`, the hand-made `Calls Output Realtek`) are in specs, tests and archived changes, added after phase 0's scrub; the owner chose to keep them as realistic examples and not to rewrite history. The client, project and colleague names from phase 0 were not searched for by name, since that list is not kept in the repo; the owner can run `git log --all -p | grep -i <name>` with it.
+
 ## Follow-ups
 
 - ~~Owner: check the employer's position on publishing this before phase 3.~~ Settled 2026-12-04: the owner's own work.
