@@ -10,25 +10,39 @@ New here? [HOW-IT-WORKS.md](HOW-IT-WORKS.md) explains the whole system in plain 
 **[03:24] Speaker 2** (en): I'll send the notes afterwards.
 ```
 
+## What you need
+
+- **A Mac with Apple Silicon** (M1 or later) on **macOS 14 Sonoma** or later.
+- **[Homebrew](https://brew.sh)**, and the Xcode Command Line Tools (`xcode-select --install`; Homebrew asks for them): Clara builds a small audio helper from source.
+- **About 5 GB of disk**: the Python environment (1.8 GB) and the Whisper model (about 3 GB download), both once. Private summaries with the default local model need about 17 GB more, only if you choose them.
+- **Headphones.** With speakers, your mic also picks up the other side, and their words show up twice.
+- **Optional: a free [Hugging Face](https://huggingface.co) account**, to tell the remote speakers apart ([below](#telling-speakers-apart)). Without it, everyone on the other side is "Others".
+- **English and European Portuguese** work out of the box, including switching mid-call. Other languages: see [Languages](#languages).
+
+**Privacy at a glance.** Recording, transcription and speaker recognition run on your Mac and never use the network; audio and voice fingerprints never leave it. Only a **cloud summary**, if you choose one, sends the call's transcript text, and only to the provider you picked. Nothing is sent until you choose. Details: [What leaves your Mac](#what-leaves-your-mac).
+
 ## 1. Install
 
 ```bash
-cd clara && chmod +x install.sh clara && ./install.sh
+brew tap lockemind/clara https://github.com/lockemind/clara
+brew install clara
+brew install --cask blackhole-2ch   # the virtual audio device that captures the call; asks for your password
+clara setup
 ```
 
-The installer copies the app, then runs `clara setup --environment`, which builds the Python environment, writes the starter config, downloads the models and links the menu, each only when it is missing. Running `clara setup` again repairs anything that went missing, then asks about summaries. To install a newer version from this folder later, `./install.sh --update` copies the app, rebuilds the audio helper and runs the same environment step, in a few seconds when nothing changed. `clara --version` says which version and commit are installed.
+If BlackHole doesn't show up afterwards, log out and back in.
 
-The installer needs the Xcode Command Line Tools (`xcode-select --install`; Homebrew already asks for them), because it builds a small audio helper from source. It sets up ffmpeg, BlackHole (a virtual audio driver) and a Python environment, every package at the exact version in `requirements.lock`, with `sounddevice`, `mlx-whisper`, `silero-vad`, `pyannote.audio`, `mlx-lm` (private summaries) and `anthropic` (cloud summaries through the Anthropic API). It also downloads the models once (see [Telling speakers apart](#telling-speakers-apart) for the one that needs a Hugging Face login). Apart from that one download and the cloud summaries you choose, nothing uses the network. Installing BlackHole asks for your password, and you may need to log out and back in before it shows up. It writes a starter `~/.config/clara/config.toml` with every setting at its default (see [Config](#config)), then runs `clara setup` to ask how you want summaries written. Until you choose, calls get no summary.
+`clara setup` prepares everything besides the code, each step only when it is missing: the Python environment in `~/.local/share/clara` (every package at the exact version in `requirements.lock`, checked by hash), a starter `~/.config/clara/config.toml` with every setting at its default ([Config](#config)), the Whisper model, and the menu bar item if [SwiftBar](#from-the-menu-bar) is installed. Then it asks how you want summaries written; until you choose, calls get no summary. Run it again any time: it repairs whatever went missing and lets you change the summary.
+
+To upgrade: `brew upgrade clara`, then `clara setup`. `clara --version` says what is installed.
+
+**From source** (to work on Clara): `git clone https://github.com/lockemind/clara && cd clara && ./install.sh`. It installs the Homebrew packages, copies the app to `~/.local/share/clara`, and runs the same setup. After editing, `./install.sh --update` installs your changes in a few seconds, and `clara --version` names the commit.
 
 ## 2. One-time audio setup
 
 The other side's voice has to reach BlackHole while you still hear it. Clara sets that up for each call, so there is one thing to do: in Zoom, Teams, Meet, or Slack, set the speaker to **"Same as system"** (or the system default).
 
 `clara start` builds an output called **Clara Call Output** from whatever you are listening on (headphones, a USB headset, AirPods, the laptop speakers) plus BlackHole, and switches the system output to it. `clara stop` switches back and deletes it. While it is the output, the volume keys don't work: adjust the volume inside the call app instead. If the output you are using already reaches BlackHole (a Multi-Output Device you built yourself), Clara records through it and changes nothing. To route audio yourself, set `SWITCH_OUTPUT = false`.
-
-**Upgrading from "Calls Output".** Clara no longer switches to a Multi-Output Device you made in Audio MIDI Setup, and the `CALL_OUTPUT` setting is gone: delete that line from `config.toml`, or every `clara` command stops and says so. You can delete *Calls Output* in Audio MIDI Setup, and `brew uninstall switchaudio-osx`.
-
-**Use headphones.** With speakers, your mic also picks up the other side, and their words would show up twice.
 
 The first recording triggers a macOS microphone permission prompt for whichever app runs `clara`, such as Terminal or Raycast. Allow it.
 
@@ -41,7 +55,7 @@ clara status                # recording? anything pending? (--json for scripts)
 clara process               # run/retry transcription in the foreground
 clara import FILE_OR_FOLDER # transcribe recordings made elsewhere (see below)
 clara summarize CALL        # write a call's summary (--private or --cloud; --overwrite to replace one)
-clara setup                 # choose the summary after each call: where it goes and who writes it
+clara setup                 # prepare or repair what Clara needs, then choose the summary after each call
 clara devices               # list audio input names, exactly as MIC_DEVICE and CAPTURE_DEVICE take them
 clara doctor                # check the setup: tools, audio devices, models, summary providers
 clara --version             # which version is installed, and from which commit
@@ -55,7 +69,7 @@ With [SwiftBar](https://swiftbar.app) installed, Clara gets a menu bar item: `�
 
 ```bash
 brew install --cask swiftbar   # without admin rights: add --appdir ~/Applications
-./install.sh                   # links the plugin into SwiftBar's plugin folder
+clara setup                    # links the plugin into SwiftBar's plugin folder
 ```
 
 The menu starts the recorder through launchd rather than as a child of SwiftBar, which can't get microphone access: started from SwiftBar, both tracks record as silence.
@@ -89,7 +103,7 @@ Everyone on the call track is labelled **Speaker 1**, **Speaker 2**… in order 
 
 1. Sign in at huggingface.co, open [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1) and accept the terms.
 2. Log in on the Mac: `~/.local/share/clara/venv/bin/hf auth login` (a browser sign-in, or a **Read** token from huggingface.co/settings/tokens).
-3. Download the model: `~/.local/share/clara/venv/bin/python ~/.local/share/clara/transcribe.py --warmup`.
+3. Run `clara setup` again: it downloads the speaker model (about 60 MB).
 
 After that it runs offline, like the rest. Without the model, transcripts are still written, with every remote speaker as "Others" and a warning at the top. `DIARIZE = false` in the config turns it off.
 
@@ -111,7 +125,7 @@ Each name you give adds a sample, so naming the same person in a couple of calls
 
 After each transcript, Clara can write `~/Calls/<call>.summary.md` next to it. It has three sections: a short summary, next steps per person ("Me" is you) with timestamps, and references worth looking up (books, films, sites, products, talks). The transcript itself is never changed.
 
-**Nothing is summarised until you choose.** `install.sh` runs `clara setup`, which asks; run it again any time:
+**Nothing is summarised until you choose.** `clara setup` asks; run it again any time:
 
 ```
 $ clara setup
@@ -205,9 +219,15 @@ Only a **cloud** summary sends anything, and only to the cloud provider you chos
 
 A call is sent only if it was recorded as cloud (`SUMMARY = "cloud"`, which `clara setup` sets only after showing this and asking, or `--cloud`), or you said yes for that call (`--allow-cloud`, or `y` / **Send anyway**). With no choice made, nothing is sent. `clara doctor` contacts nothing off the Mac either.
 
+## Languages
+
+`LANGS` lists the languages Clara chooses from, comma-separated (default `"en,pt"`). Whisper scores every chunk only against these, and picks one per speaker over the whole call. For a call in one language, `LANGS = "en"` skips the choice; for others, use their codes, e.g. `LANGS = "en,es"` (Whisper knows about 100).
+
+English and European Portuguese are what Clara is tuned for. In other languages transcription works, but two parts were written for these two: the filter that drops text Whisper invents over silence (it knows phrases like "Thanks for watching" and "Obrigado por assistir"), and the summary prompt, which says speech may be in English and European Portuguese. Expect a few more stray lines and check summaries more closely.
+
 ## Config
 
-Settings live in `~/.config/clara/config.toml` (or `$XDG_CONFIG_HOME/clara/config.toml`), in [TOML](https://toml.io). The installer writes one that lists every key at its default; delete a line to go back to the default. For example:
+Settings live in `~/.config/clara/config.toml` (or `$XDG_CONFIG_HOME/clara/config.toml`), in [TOML](https://toml.io). `clara setup` writes one that lists every key at its default; delete a line to go back to the default. For example:
 
 ```toml
 CALLS_DIR = "~/Calls"
@@ -217,6 +237,7 @@ KEEP_AUDIO = true
 SUMMARY = "local"
 ```
 
+- **`LANGS`**: the languages to choose from ([Languages](#languages)).
 - **`PROMPT`**: names and jargon that Whisper tends to misspell. Keep it short. It doesn't affect which language is chosen, but a long prompt can pull the wording towards itself.
 - **`MIC_DEVICE`**: set this if you use a specific headset mic rather than the system default.
 - **`KEEP_AUDIO = true`**: keeps the WAV files instead of deleting them.
@@ -225,8 +246,6 @@ SUMMARY = "local"
 - **`SUMMARY`**: `cloud`, `local` or `off`; not set until you choose (`clara setup`), which means `off`. See [Summaries](#summaries). Each mode that writes a summary has a provider, model and base URL: `SUMMARY_CLOUD_PROVIDER`, `SUMMARY_CLOUD_MODEL`, `SUMMARY_CLOUD_BASE_URL` and `SUMMARY_LOCAL_PROVIDER`, `SUMMARY_LOCAL_MODEL`, `SUMMARY_LOCAL_BASE_URL`; `SUMMARY_CLAUDE_CONFIG_DIR` picks the Claude account for `claude-cli`. Older configs that set `SUMMARY_MODEL` or `LOCAL_SUMMARY_MODEL` stop with the new name to use.
 
 The rules: strings go in quotes; `SWITCH_OUTPUT`, `KEEP_AUDIO` and `DIARIZE` are `true` or `false` (not `1`/`0`); a path may start with `~` for your home folder, but `$HOME` and other variables are not expanded. A key Clara doesn't know, a wrong type or a file that isn't valid TOML stops every `clara` command with a message naming the file and the problem, so a typo is never silently ignored. Environment variables don't override the file.
-
-**Upgrading from the bash config.** Clara used to read `~/.config/clara/config` as bash. That file is no longer read: until `config.toml` exists, `clara` stops and says so. Nothing is converted for you, and the old file is left alone. Write each setting you changed into `config.toml`: quote the strings, turn `1`/`0` into `true`/`false`, and `$HOME/…` into `~/…`.
 
 ## How it works
 
@@ -237,14 +256,25 @@ The rules: strings go in quotes; `SWITCH_OUTPUT`, `KEEP_AUDIO` and `DIARIZE` are
 5. **Clean up:** the session folder is deleted once the transcript is written. If transcription fails, the audio is kept and retried on the next run, up to 3 times. After that, `clara process` retries it. The log is at `~/Calls/.raw/process.log`.
 6. **Summarize:** for a call recorded `cloud` or `local`, that mode's provider writes `<call>.summary.md` from the transcript.
 
-## Tests
+Speed: an hour-long call typically takes a few minutes on an M-series Mac. If that's too slow, set `MODEL = "mlx-community/whisper-large-v3-turbo"`.
 
-The unit tests cover the merge, language-choice, hallucination and retry logic. They need no audio or model:
+## Uninstall
+
+```bash
+brew uninstall clara                # or, from source: rm ~/.local/bin/clara
+rm -rf ~/.local/share/clara         # the Python environment (and, from source, the app)
+```
+
+That leaves your transcripts in `~/Calls`, your settings and known voices in `~/.config/clara`, the models in `~/.cache/huggingface`, and API keys in the Keychain (service `clara`): delete those too if you want them gone. BlackHole stays until `brew uninstall --cask blackhole-2ch`.
+
+## Development
+
+The unit tests cover the merge, language-choice, hallucination and retry logic, the config, the status and the providers. They need no audio or model:
 
 ```bash
 ~/.local/share/clara/venv/bin/python -m unittest discover tests
 ```
 
-Speed: an hour-long call typically takes a few minutes on an M-series Mac. If that's too slow, set `MODEL="mlx-community/whisper-large-v3-turbo"`.
+[ARCHITECTURE.md](ARCHITECTURE.md) explains how and why; `openspec/specs/` says what Clara must do.
 
 > Recording people without their consent can be illegal in Portugal and elsewhere, so tell participants at the start of the call.
