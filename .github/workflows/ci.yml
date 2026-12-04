@@ -16,9 +16,9 @@ jobs:
   checks:
     runs-on: macos-15   # Apple Silicon (arm64), macOS 15: mlx needs 14 or later
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -43,7 +43,7 @@ jobs:
       - name: Audio helper builds
         run: swiftc -O clara-audio.swift -o "$RUNNER_TEMP/clara-audio"
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
 
