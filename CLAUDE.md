@@ -14,7 +14,7 @@ Records calls on macOS (mic + call audio as two tracks) and transcribes them on-
 - `clara_setup.py`: `clara setup`, which asks how summaries are written and edits `config.toml` line by line.
 - `tests/test_transcribe.py`, `tests/test_clara_config.py`, `tests/test_clara_status.py`, `tests/test_clara_providers.py`, `tests/test_clara_setup.py`: unit tests for the pure logic, the config, the status, the providers and setup (whose golden tests pin the text the SwiftBar plugin parses).
 - `Formula/clara.rb`: the Homebrew formula; this repo is also the tap (ARCHITECTURE §2, "Homebrew", for testing it locally and releasing). Never push or tag without the owner's permission.
-- `CONTRIBUTING.md` and `.github/workflows/ci.yml`: how others work on Clara, and the checks CI runs on every push (keep the two in step with the Testing section below).
+- `CONTRIBUTING.md`, `scripts/check.sh`, `.githooks/` and `.github/workflows/ci.yml`: how others work on Clara; every check a change must pass (`scripts/check.sh`, run by the pre-push hook, which `install.sh` switches on with `core.hooksPath`); the backup post-commit hook; CI, which runs the same checks on a clean Mac only for release tags or by hand (keep them in step with the Testing section below).
 - `openspec/`: OpenSpec specs (`specs/`, what Clara does) and changes (`changes/`, proposed behaviour changes).
 - `docs/initiatives/`: investigations and plans (see below).
 
@@ -30,6 +30,7 @@ Don't copy files by hand: `clara --version` would then name a commit that isn't 
 
 ## Testing
 
+- Everything at once: `scripts/check.sh` (unit tests, `bash -n`, helper build, OpenSpec, formula style; about 20 s). It also runs before each push.
 - Unit tests: `~/.local/share/clara/venv/bin/python -m unittest discover tests` (there's no pytest).
 - `bash -n clara` after editing the CLI.
 - **Test recording without touching `~/Calls`:** point `XDG_CONFIG_HOME` at a temp dir whose `clara/config.toml` is a copy of `~/.config/clara/config.toml` with `CALLS_DIR` set to a temp dir and `SUMMARY = "off"`. Environment variables such as `CALLS_DIR=…` are ignored; only the file counts. Then run `clara start --no-summary test`, play audio with `afplay`/`say`, and `clara stop`. `clara stop` switches the output back; if a test left it elsewhere, run `~/.local/share/clara/clara-audio stop "<headset UID or name>"` (`clara-audio list` shows both).
@@ -51,7 +52,7 @@ Don't copy files by hand: `clara --version` would then name a commit that isn't 
 - **Before an audio test** (it switches the system output and plays sound), ask whether the owner is on a call.
 - **Checks the agent can't run:** find a stand-in it can (the menu's launchd start instead of clicking the menu; a recording in Bluetooth call mode instead of a real call). What still needs the owner goes in an "Owner checks" list without checkboxes, and into the change's follow-ups when it is archived.
 - **Test helpers:** `scripts/test-env.sh` sets up a temp app folder and config for end-to-end checks; `scripts/tone-check.py` measures a session's tracks after a tone test.
-- **Guard rails** (`.claude/settings.json`): file tools can't read or write `~/Calls` or the owner's config and voices, or change the settings, hooks or `~/Backups`. `.claude/hooks/guard-shell.py` blocks shell commands that name `~/Calls` or `~/.config/clara` (except `eval/`), run `clara start|stop|process|import|summarize|name|setup` without a temp `XDG_CONFIG_HOME`, read Keychain items, or rewrite git history. It ignores quoted text and heredocs except for paths, so edit docs that mention `~/Calls` with the Edit tool. When it blocks something legitimate, say so and ask the owner; don't work around it. Each commit is copied to `~/Backups/clara.git` by a post-commit hook.
+- **Guard rails** (`.claude/settings.json`): file tools can't read or write `~/Calls` or the owner's config and voices, or change the settings, hooks or `~/Backups`. `.claude/hooks/guard-shell.py` blocks shell commands that name `~/Calls` or `~/.config/clara` (except `eval/`), run `clara start|stop|process|import|summarize|name|setup` without a temp `XDG_CONFIG_HOME`, read Keychain items, or rewrite git history. It ignores quoted text and heredocs except for paths, so edit docs that mention `~/Calls` with the Edit tool. When it blocks something legitimate, say so and ask the owner; don't work around it. Each commit is copied to `~/Backups/clara.git` by `.githooks/post-commit`. `.githooks/` is tracked and editable: don't change the hooks unless the owner asks.
 
 ## Lessons already paid for
 
@@ -64,7 +65,7 @@ Don't copy files by hand: `clara --version` would then name a commit that isn't 
 
 ## Conventions
 
-- Conventional commits with a scope: `fix(clara): …`, `feat(transcribe): …`, `docs: …`. Separate concerns go in separate commits. Commit each finished step yourself (a task group, a verification, an archive) without asking; there is no remote, so never push.
+- Conventional commits with a scope: `fix(clara): …`, `feat(transcribe): …`, `docs: …`. Separate concerns go in separate commits. Commit each finished step yourself (a task group, a verification, an archive) without asking; never push or tag: publishing to GitHub is the owner's (the shell guard blocks it).
 - Behaviour changes go through an OpenSpec change: the `openspec-propose` → `openspec-apply-change` → `openspec-verify-change` → `openspec-archive-change` skills (archiving updates `openspec/specs/`). Run `openspec validate --all --strict` before committing. Also update README.md, ARCHITECTURE.md and HOW-IT-WORKS.md where they describe the behaviour.
 - Match the existing style: short comments that explain *why*, small functions, stdlib first.
 - Each change uses a schema. When the user asks for a change without naming one, ask which fits:

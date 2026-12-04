@@ -21,12 +21,12 @@ The repo is not what runs: `clara` runs the copy in `~/.local/share/clara`, so r
 ## Check a change
 
 ```bash
-~/.local/share/clara/venv/bin/python -m unittest discover tests   # unit tests, no audio or models needed
-for f in clara clara-menu.sh install.sh; do bash -n "$f"; done      # after editing a shell script
-openspec validate --all --strict                                    # specs and changes (npm: @fission-ai/openspec)
+scripts/check.sh
 ```
 
-CI runs these, builds the audio helper and checks the Homebrew formula on every push and pull request (`.github/workflows/ci.yml`).
+It runs the unit tests (no audio or models needed), `bash -n` on the shell scripts, the audio helper build, `openspec validate --all --strict` (npm: `@fission-ai/openspec`) and the formula's style, in about 20 seconds with the venv `./install.sh` built. `./install.sh` also switches on the repo's hooks (`git config core.hooksPath .githooks`), so it runs before every `git push` (skip once with `--no-verify`). Run it before opening a pull request: nothing checks pull requests automatically.
+
+CI (`.github/workflows/ci.yml`) runs the same checks on a clean Mac with the whole lock installed, but only for a release tag or when started from the Actions tab: it is heavy.
 
 To try something end to end without touching your own calls or settings, `scripts/test-env.sh <dir>` makes a throwaway Clara (the repo's files, a temp config whose calls folder is in `<dir>`, summaries off); `source <dir>/env`, then run `"$CLARA_APP_DIR/clara" …`. To check audio capture, play a 1 kHz tone during a test recording and measure it with `scripts/tone-check.py <session>`. Testing `clara setup` itself: set `CLARA_DATA_DIR` to a temp folder too, and `CLARA_APP_DIR` to your installed folder, so it doesn't relink your menu bar item.
 

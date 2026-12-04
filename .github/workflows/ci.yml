@@ -1,11 +1,13 @@
-# Checks every push and pull request on Apple Silicon, the only platform Clara supports.
-# Everything here runs without audio devices, models or network calls of Clara's own.
+# The full check on Apple Silicon, the only platform Clara supports: a clean install of the whole
+# hash-checked lock (1.8 GB), then everything scripts/check.sh runs. Heavy, so it runs only for a
+# release tag (the last gate before the Homebrew formula points at it) or by hand from the Actions
+# tab. Day to day, the same checks run locally before each push (.githooks/pre-push).
 name: CI
 
 on:
   push:
-    branches: [main]
-  pull_request:
+    tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -34,7 +36,7 @@ jobs:
 
       - name: Shell syntax
         run: |
-          for f in clara clara-menu.sh install.sh scripts/test-env.sh scripts/lock.sh; do
+          for f in clara clara-menu.sh install.sh scripts/test-env.sh scripts/lock.sh scripts/check.sh .githooks/*; do
             bash -n "$f"
           done
 

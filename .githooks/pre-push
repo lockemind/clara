@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs every check before anything leaves this clone (scripts/check.sh). install.sh switches
+# these hooks on with `git config core.hooksPath .githooks`. Skip once with: git push --no-verify
+exec "$(git rev-parse --show-toplevel)/scripts/check.sh"

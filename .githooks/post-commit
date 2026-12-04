@@ -1,0 +1,6 @@
+#!/bin/sh
+# Copies each new commit to a local `backup` remote, when the clone has one (the owner's points at
+# ~/Backups/clara.git, which refuses rewritten or deleted history, so it keeps old commits even if
+# this repo loses them). Without a `backup` remote, it does nothing.
+git remote get-url backup >/dev/null 2>&1 || exit 0
+git push --quiet backup 'refs/heads/*:refs/heads/*' >/dev/null 2>&1 || echo "post-commit: backup mirror not updated (history rewritten?)" >&2

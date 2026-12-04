@@ -51,10 +51,19 @@ install_app_files() {
   version_line >"$APP_DIR/installed-version"
 }
 
+# From a git clone, switch on the repo's hooks (.githooks: checks before each push). Repo-local
+# setting; Git never runs a repo's hooks until a clone opts in like this.
+use_repo_hooks() {
+  git -C "$HERE" rev-parse --git-dir >/dev/null 2>&1 || return 0
+  [[ "$(git -C "$HERE" config --get core.hooksPath)" == .githooks ]] && return 0
+  git -C "$HERE" config core.hooksPath .githooks && echo "→ Git hooks: .githooks (checks before each push)"
+}
+
 if [[ "$UPDATE" == 1 ]]; then
   [[ -x "$APP_DIR/venv/bin/python" && -f "$APP_DIR/clara" ]] \
     || { echo "Clara is not installed yet: run ./install.sh first"; exit 1; }
   install_app_files
+  use_repo_hooks
   # The venv, packages, config, models and menu, each only when missing (the same steps a
   # Homebrew install runs through `clara setup`).
   "$APP_DIR/clara" setup --environment
@@ -67,6 +76,7 @@ brew install ffmpeg python@3.12
 brew list --cask blackhole-2ch >/dev/null 2>&1 || brew install --cask blackhole-2ch
 
 install_app_files
+use_repo_hooks
 "$APP_DIR/clara" setup --environment
 
 # The summary choice: only in a terminal, and only until one is made. A refused or cancelled
