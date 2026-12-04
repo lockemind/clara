@@ -171,7 +171,7 @@ In this order, because the status contract and the providers both sit on the con
 ### Phase 3: packaging and going public
 
 - A Homebrew tap with a formula: declared dependencies, a versioned release, a venv built at install time. `install.sh` goes away or becomes a thin developer bootstrap.
-- A version in the CLI (`clara --version`), so "which code is running" has an answer.
+- A version in the CLI (`clara --version`), so "which code is running" has an answer. *Done 2026-12-04 (`add-version`): `VERSION` holds the release number, which the formula can read; `./install.sh --update` replaces copying files by hand.*
 - README rewritten for a stranger: requirements and download sizes first, the Hugging Face gate, how to change languages, what leaves the machine and when.
 - `CONTRIBUTING.md`, and CI on a macOS arm64 runner: `bash -n`, `openspec validate --all --strict`, unit tests from a fresh clone.
 - A final scan of the tree and of every commit, then this repo is pushed to a new public remote.

@@ -14,6 +14,7 @@
 #   clara setup             choose the summary after each call: where it goes and who writes it
 #   clara devices           list audio input devices, by the names to use in the config
 #   clara doctor            check the setup (tools, audio devices, models, summary providers)
+#   clara --version         which release and commit is installed (also: clara version)
 set -euo pipefail
 
 APP_DIR="${CLARA_APP_DIR:-$HOME/.local/share/clara}"
@@ -269,6 +270,9 @@ cmd_doctor() {
 
   if [[ -x "$PY" && -f "$APP_DIR/transcribe.py" ]]; then doc_ok "transcriber in $APP_DIR"
   else doc_fail "transcriber not installed in $APP_DIR — run ./install.sh"; fi
+  # Informational: an install from before versions still works.
+  if [[ -s "$APP_DIR/installed-version" ]]; then echo "  · $(cat "$APP_DIR/installed-version")"
+  else echo "  · version unknown (installed before versions) — run ./install.sh"; fi
 
   model_dir="${HF_HOME:-$HOME/.cache/huggingface}/hub/models--${MODEL//\//--}"
   if [[ -d "$MODEL" || -d "$model_dir" ]]; then doc_ok "model $MODEL"
@@ -308,6 +312,13 @@ load_config() {
   mkdir -p "$RAW_DIR"
 }
 
+# Written by install.sh: the release, the commit installed from, and when. Read without the
+# config, so it answers even when config.toml is broken.
+cmd_version() {
+  [[ -s "$APP_DIR/installed-version" ]] || die "version unknown (installed before versions) — run ./install.sh"
+  cat "$APP_DIR/installed-version"
+}
+
 # The status is built in clara_status.py, which reads the config itself: one Python start every
 # 5 s from the menu, and a config error that --json can report (ARCHITECTURE §4.4.2).
 cmd_status() {
@@ -341,5 +352,6 @@ case "${1:-}" in
   setup)   shift; cmd_setup "$@" ;;
   devices) cmd_devices ;;
   doctor)  cmd_doctor ;;
-  *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  --version|version) cmd_version ;;
+  *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

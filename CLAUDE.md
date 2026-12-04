@@ -18,14 +18,13 @@ Records calls on macOS (mic + call audio as two tracks) and transcribes them on-
 
 ## The repo is not what runs
 
-`install.sh` copies `clara`, `clara-menu.sh`, `record.py`, `transcribe.py`, `clara_config.py`, `clara_status.py`, `clara_providers.py` and `clara_setup.py` into `~/.local/share/clara/`, which has its own venv, and builds `clara-audio` there from `clara-audio.swift`. `~/.local/bin/clara` points there. After changing a file, copy it over, or the user's next call still runs the old code:
+`install.sh` copies `clara`, `clara-menu.sh`, `record.py`, `transcribe.py`, `clara_config.py`, `clara_status.py`, `clara_providers.py` and `clara_setup.py` into `~/.local/share/clara/`, which has its own venv, builds `clara-audio` there from `clara-audio.swift`, and records the version and commit in `installed-version`. `~/.local/bin/clara` points there. After changing a file, update the installed copy (not during a recording), or the user's next call still runs the old code:
 
 ```bash
-cp clara clara-menu.sh record.py transcribe.py clara_config.py clara_status.py clara_providers.py clara_setup.py ~/.local/share/clara/
-swiftc -O clara-audio.swift -o ~/.local/share/clara/clara-audio   # after changing clara-audio.swift
+./install.sh --update   # app files, audio helper, version; Python packages only if requirements.txt changed
 ```
 
-A new Python dependency goes into `requirements.txt` (pinned) **and** has to be installed into `~/.local/share/clara/venv`.
+Don't copy files by hand: `clara --version` would then name a commit that isn't what runs. A new Python dependency goes into `requirements.txt` (pinned); `--update` installs it.
 
 ## Testing
 

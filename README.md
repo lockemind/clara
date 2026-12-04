@@ -16,6 +16,8 @@ New here? [HOW-IT-WORKS.md](HOW-IT-WORKS.md) explains the whole system in plain 
 cd clara && chmod +x install.sh clara && ./install.sh
 ```
 
+To install a newer version from this folder later, `./install.sh --update` copies the app and rebuilds the audio helper in a few seconds, without the Homebrew, model or setup steps. `clara --version` says which version and commit are installed.
+
 The installer needs the Xcode Command Line Tools (`xcode-select --install`; Homebrew already asks for them), because it builds a small audio helper from source. It sets up ffmpeg, BlackHole (a virtual audio driver) and a Python environment with `sounddevice`, `mlx-whisper`, `silero-vad`, `pyannote.audio`, `mlx-lm` (private summaries) and `anthropic` (cloud summaries through the Anthropic API). It also downloads the models once (see [Telling speakers apart](#telling-speakers-apart) for the one that needs a Hugging Face login). Apart from that one download and the cloud summaries you choose, nothing uses the network. Installing BlackHole asks for your password, and you may need to log out and back in before it shows up. It writes a starter `~/.config/clara/config.toml` with every setting at its default (see [Config](#config)), then runs `clara setup` to ask how you want summaries written. Until you choose, calls get no summary.
 
 ## 2. One-time audio setup
@@ -42,6 +44,7 @@ clara summarize CALL        # write a call's summary (--private or --cloud; --ov
 clara setup                 # choose the summary after each call: where it goes and who writes it
 clara devices               # list audio input names, exactly as MIC_DEVICE and CAPTURE_DEVICE take them
 clara doctor                # check the setup: tools, audio devices, models, summary providers
+clara --version             # which version is installed, and from which commit
 ```
 
 Run `clara doctor` after the audio setup, and whenever a transcript is missing the other side. While recording, you get a notification if no call audio has been captured after 30 s, which usually means the call app's speaker isn't set to the system default.

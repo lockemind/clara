@@ -27,6 +27,13 @@ def read(path: Path) -> str | None:
         return None
 
 
+def installed_version() -> str | None:
+    """The line install.sh wrote beside this file, or None for an install from before versions.
+    abspath, not resolve: in a test app folder of symlinks, the folder is the install, not the repo."""
+    line = read(Path(os.path.abspath(__file__)).parent / "installed-version")
+    return line.strip() or None if line is not None else None
+
+
 def alive(pid_text: str | None) -> bool:
     """True if the pid in `pid_text` is a running process. As `kill -0` in `clara`: no
     permission to signal it counts as not running."""
@@ -118,6 +125,7 @@ def status(values: dict[str, object], now: float | None = None) -> dict:
         "failed": failed,
         "transcribing": alive(read(raw / ".lock")),
         "config": {"calls_dir": os.path.abspath(calls), "summary": values["SUMMARY"]},
+        "version": installed_version(),
     }
 
 

@@ -1,9 +1,18 @@
 #!/usr/bin/env bash
 # Installs Clara, the local call-transcription pipeline. Run from this folder: ./install.sh
+#   ./install.sh --update   only the app files, the audio helper and the version (and the Python
+#                           packages if requirements.txt changed): the quick way to install edits
 set -euo pipefail
 
+UPDATE=0
+case "${1:-}" in
+  "") ;;
+  --update) UPDATE=1 ;;
+  *) echo "usage: ./install.sh [--update]" >&2; exit 2 ;;
+esac
+
 [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]] || { echo "Needs macOS on Apple Silicon."; exit 1; }
-command -v brew >/dev/null || { echo "Install Homebrew first: https://brew.sh"; exit 1; }
+[[ "$UPDATE" == 1 ]] || command -v brew >/dev/null || { echo "Install Homebrew first: https://brew.sh"; exit 1; }
 # The audio helper is built from source, so nothing is copied until it can be.
 command -v swiftc >/dev/null || { echo "Install the Command Line Tools first: xcode-select --install"; exit 1; }
 
@@ -12,21 +21,61 @@ APP_DIR="$HOME/.local/share/clara"
 BIN_DIR="$HOME/.local/bin"
 CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/clara"
 
+# What `clara --version` prints: the release, the commit installed from, and when.
+version_line() {
+  local commit
+  if commit=$(git -C "$HERE" rev-parse --short HEAD 2>/dev/null); then
+    [[ -z "$(git -C "$HERE" status --porcelain 2>/dev/null)" ]] || commit+=" + uncommitted changes"
+  else
+    commit="not from a git checkout"
+  fi
+  printf 'clara %s (%s, installed %s)\n' "$(tr -d '[:space:]' <"$HERE/VERSION")" "$commit" "$(date +%F)"
+}
+
+# The step both installs share, so the full install and --update can't drift apart.
+install_app_files() {
+  echo "→ App files"
+  mkdir -p "$APP_DIR" "$BIN_DIR"
+  cp "$HERE/transcribe.py" "$HERE/record.py" "$HERE/clara_config.py" "$HERE/clara_status.py" \
+     "$HERE/clara_providers.py" "$HERE/clara_setup.py" "$HERE/clara" "$HERE/clara-menu.sh" "$APP_DIR/"
+  chmod +x "$APP_DIR/clara" "$APP_DIR/clara-menu.sh"
+  ln -sf "$APP_DIR/clara" "$BIN_DIR/clara"
+
+  echo "→ Audio helper (builds \"Clara Call Output\" during a call)"
+  # Built beside the app and moved into place, so a failed build keeps the previous helper.
+  swiftc -O "$HERE/clara-audio.swift" -o "$APP_DIR/clara-audio.new"
+  mv "$APP_DIR/clara-audio.new" "$APP_DIR/clara-audio"
+
+  version_line >"$APP_DIR/installed-version"
+}
+
+# Python packages from requirements.txt; the copy saved beside the venv tells --update whether they changed.
+install_packages() {
+  "$APP_DIR/venv/bin/pip" install --quiet --upgrade pip
+  "$APP_DIR/venv/bin/pip" install --quiet -r "$HERE/requirements.txt"
+  cp "$HERE/requirements.txt" "$APP_DIR/requirements.txt"
+}
+
+if [[ "$UPDATE" == 1 ]]; then
+  [[ -x "$APP_DIR/venv/bin/python" && -f "$APP_DIR/clara" ]] \
+    || { echo "Clara is not installed yet: run ./install.sh first"; exit 1; }
+  install_app_files
+  if cmp -s "$HERE/requirements.txt" "$APP_DIR/requirements.txt"; then
+    echo "→ Python packages unchanged"
+  else
+    echo "→ Python packages (requirements.txt changed)"
+    install_packages
+  fi
+  echo; echo "Updated: $(cat "$APP_DIR/installed-version")"
+  exit 0
+fi
+
 echo "→ Homebrew packages"
 brew install ffmpeg python@3.12
 brew list --cask blackhole-2ch >/dev/null 2>&1 || brew install --cask blackhole-2ch
 
-echo "→ App files"
-mkdir -p "$APP_DIR" "$BIN_DIR" "$CONF_DIR"
-cp "$HERE/transcribe.py" "$HERE/record.py" "$HERE/clara_config.py" "$HERE/clara_status.py" \
-   "$HERE/clara_providers.py" "$HERE/clara_setup.py" "$HERE/clara" "$HERE/clara-menu.sh" "$APP_DIR/"
-chmod +x "$APP_DIR/clara" "$APP_DIR/clara-menu.sh"
-ln -sf "$APP_DIR/clara" "$BIN_DIR/clara"
-
-echo "→ Audio helper (builds \"Clara Call Output\" during a call)"
-# Built beside the app and moved into place, so a failed build keeps the previous helper.
-swiftc -O "$HERE/clara-audio.swift" -o "$APP_DIR/clara-audio.new"
-mv "$APP_DIR/clara-audio.new" "$APP_DIR/clara-audio"
+mkdir -p "$CONF_DIR"
+install_app_files
 
 if [[ -d /Applications/SwiftBar.app || -d "$HOME/Applications/SwiftBar.app" ]]; then
   echo "→ Menu bar (SwiftBar)"
@@ -39,8 +88,7 @@ fi
 echo "→ Python environment"
 PY="$(brew --prefix python@3.12)/bin/python3.12"
 [[ -d "$APP_DIR/venv" ]] || "$PY" -m venv "$APP_DIR/venv"
-"$APP_DIR/venv/bin/pip" install --quiet --upgrade pip
-"$APP_DIR/venv/bin/pip" install --quiet -r "$HERE/requirements.txt"
+install_packages
 
 # The starter config.toml comes from clara_config.py, so it lists every key with its default,
 # SUMMARY commented out: no summary is chosen until clara setup (below) or the user sets it.

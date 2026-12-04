@@ -177,7 +177,7 @@ class StatusObjectTest(StatusCase):
     def test_idle(self):
         self.assertEqual(self.status(), {
             "schema": 1, "state": "idle", "session": None, "warnings": [], "pending": 0, "failed": 0,
-            "transcribing": False, "config": {"calls_dir": str(self.calls), "summary": "off"},
+            "transcribing": False, "config": {"calls_dir": str(self.calls), "summary": "off"}, "version": None,
         })
 
     def test_recording_for_12_minutes_34_seconds(self):
@@ -272,8 +272,19 @@ class StatusJsonTest(StatusCase):
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertEqual(obj["state"], state)
                 self.assertEqual(set(obj), {"schema", "state", "session", "warnings", "pending", "failed",
-                                            "transcribing", "config"})
+                                            "transcribing", "config", "version"})
                 self.assertEqual(obj["schema"], 1)
+
+    def test_version_unknown_without_the_file(self):
+        r, obj = self.run_json()
+        self.assertIsNone(obj["version"])
+
+    def test_version_is_the_installed_line(self):
+        # Read beside the clara_status.py that runs: the app folder's link, not the repo's file.
+        (self.app / "installed-version").write_text("clara 0.1.0 (a1b2c3d, installed 2026-12-04)\n")
+        r = subprocess.run([sys.executable, str(self.app / "clara_status.py"), "--json"], capture_output=True,
+                           text=True, env=self.env())
+        self.assertEqual(json.loads(r.stdout)["version"], "clara 0.1.0 (a1b2c3d, installed 2026-12-04)")
 
     def test_non_ascii_title_is_kept(self):
         self.session(pid=os.getpid(), title='Reunião "semanal"')

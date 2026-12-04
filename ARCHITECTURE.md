@@ -59,7 +59,8 @@ Runtime dependencies:
 Installed layout:
 
 ```
-~/.local/share/clara/              # app: clara, clara-menu.sh, clara-audio (built), record.py, transcribe.py, clara_config.py, clara_status.py, clara_providers.py, clara_setup.py, venv/
+~/.local/share/clara/              # app: clara, clara-menu.sh, clara-audio (built), record.py, transcribe.py, clara_config.py, clara_status.py, clara_providers.py, clara_setup.py, venv/,
+                                   #   installed-version ("clara 0.1.0 (<commit>, installed <date>)"), requirements.txt (as last installed, for --update)
 ~/.local/bin/clara                 # symlink → app/clara
 ~/.config/clara/config.toml        # config (TOML), see §6
 ~/.config/clara/voices.json        # known voices
@@ -171,7 +172,8 @@ Folder naming: `YYYY-MM-DD_HHMM_<slug>`. The slug is the lowercase title with no
 | `clara summarize CALL [--private\|--cloud] [--overwrite] [--allow-cloud] [--background]` | Writes `<call>.summary.md` (5.9). Without a mode flag it uses `SUMMARY`; when that is `off` or not chosen it prints "Choose a summary: add --private (on this Mac) or --cloud." and exits 1 (`transcribe.py` refuses mode `off`). The checks run in this order: a summary file or a path outside `CALLS_DIR` exits 1; an existing summary without `--overwrite` exits 4 (also in a terminal); a cloud summary of a call recorded `local`, `off` or unknown exits 3 unless the cloud slot stays on this Mac, `--allow-cloud` is given, or you answer `y` to the `Send it to <destination> anyway? [y/N]` question in a terminal. `--background` returns after the checks and writes the summary in a detached process |
 | `clara setup` | Asks, in a terminal, for the summary mode and that slot's provider, model and base URL, and sets those keys in `config.toml` (5.9). Exits 1 without a terminal, on a refused consent and on Ctrl-D, changing nothing |
 | `clara devices` | Lists the input devices the recorder can open (`record.py --list`), one exact name per line with the system default marked, to copy into `MIC_DEVICE` or `CAPTURE_DEVICE` |
-| `clara doctor` | Checks ffmpeg, the capture and mic devices (with `record.py --check`: ✓ only for a name the recorder opens exactly as written), the audio helper (when `SWITCH_OUTPUT` is on, followed by a `·` line from `clara-audio describe` naming the output the next call is heard on; it never builds, deletes or switches a device), the installed transcriber, the Whisper model, the speaker model named by `DIARIZATION_MODEL` (when `DIARIZE` is on) and each summary slot's provider through `clara_providers.py --check cloud local` (5.9). Exits non-zero if anything is missing; a summary slot fails it only when `SUMMARY` uses that slot |
+| `clara doctor` | Checks ffmpeg, the capture and mic devices (with `record.py --check`: ✓ only for a name the recorder opens exactly as written), the audio helper (when `SWITCH_OUTPUT` is on, followed by a `·` line from `clara-audio describe` naming the output the next call is heard on; it never builds, deletes or switches a device), the installed transcriber, the installed version (a `·` line that never fails it), the Whisper model, the speaker model named by `DIARIZATION_MODEL` (when `DIARIZE` is on) and each summary slot's provider through `clara_providers.py --check cloud local` (5.9). Exits non-zero if anything is missing; a summary slot fails it only when `SUMMARY` uses that slot |
+| `clara --version`, `clara version` | Prints `installed-version`, written by `install.sh`, without reading the config; exits 1 with "version unknown" for an install from before versions |
 
 Every command except the usage first reads the config (§6). A config error stops it with the message and exit 1 before anything else happens, so a bad config never half-starts a recording. `clara status` skips the bash step and lets `clara_status.py` read the config, so the menu pays for one Python start every 5 s, not two.
 
@@ -201,6 +203,7 @@ A SwiftBar plugin, linked into SwiftBar's plugin folder as `clara.5s.sh` by `ins
 | `failed` | integer | Sessions with a `failed` marker |
 | `transcribing` | boolean | `true` while the pid in `.raw/.lock` is alive (5.1) |
 | `config` | object | `calls_dir` (absolute) and `summary` (the configured `SUMMARY`), so a menu needs no other way to read the config |
+| `version` | string or null | The line `clara --version` prints, read from `installed-version` beside `clara_status.py`; `null` for an install from before versions |
 
 When the command can't run (an invalid config, an unknown option), the object is `{"schema": 1, "error": "<message>"}` with the text output's message minus its `clara: ` prefix, and the exit status is 1. With no venv at all ("Clara is not installed"), there is nothing to build JSON with: the message goes to standard error and standard output is empty.
 
