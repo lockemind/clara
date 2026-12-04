@@ -10,7 +10,10 @@ set -uo pipefail
 
 # SwiftBar runs plugins with a bare PATH; clara needs brew's tools and claude.
 export PATH="/opt/homebrew/bin:$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-app="${CLARA_APP_DIR:-$HOME/.local/share/clara}"   # ~/.local/bin/clara links here
+# The code is the folder this script really is in (SwiftBar runs it through a link); the venv is
+# always in ~/.local/share/clara, as for clara itself.
+app="${CLARA_APP_DIR:-$(cd "$(dirname "$(realpath "$0")")" && pwd)}"
+py="${CLARA_DATA_DIR:-$HOME/.local/share/clara}/venv/bin/python"
 clara="$app/clara"
 self="$0"
 
@@ -31,6 +34,7 @@ start_detached() {
   plutil -insert EnvironmentVariables.PATH -string "$PATH" "$plist"
   [[ -n "${XDG_CONFIG_HOME:-}" ]] && plutil -insert EnvironmentVariables.XDG_CONFIG_HOME -string "$XDG_CONFIG_HOME" "$plist"
   [[ -n "${CLARA_APP_DIR:-}" ]] && plutil -insert EnvironmentVariables.CLARA_APP_DIR -string "$CLARA_APP_DIR" "$plist"
+  [[ -n "${CLARA_DATA_DIR:-}" ]] && plutil -insert EnvironmentVariables.CLARA_DATA_DIR -string "$CLARA_DATA_DIR" "$plist"
   plutil -insert RunAtLoad -bool true "$plist"
   plutil -insert AbandonProcessGroup -bool true "$plist"   # the recorder outlives `clara start`
   plutil -insert StandardOutPath -string "$log" "$plist"
@@ -98,9 +102,9 @@ summarize_picked() {
 
 # CALLS_DIR, SUMMARY and SUMMARY_CLOUD_LABEL (for "Open Calls folder" and the Start and Summarize
 # submenus) from the same clara_config.py as clara, which holds the labelling rules. A broken config shows its error, and no actions: every one would fail.
-if ! cfg=$("$app/venv/bin/python" "$app/clara_config.py" --shell 2>&1); then
+if ! cfg=$("$py" "$app/clara_config.py" --shell 2>&1); then
   echo "⚠"; echo "---"
-  sed 's/$/ | size=12/' <<<"${cfg:-clara: could not read the config — is Clara installed in $app?}"
+  sed 's/$/ | size=12/' <<<"${cfg:-clara: could not read the config — is Clara set up? Run: clara setup}"
   exit 0
 fi
 eval "$cfg"

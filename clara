@@ -11,14 +11,18 @@
 #   clara voices            list the voices Clara knows
 #   clara summarize CALL    write a call's summary; add --private (on this Mac) or --cloud,
 #                           --overwrite to replace one, --allow-cloud, --background, --json
-#   clara setup             choose the summary after each call: where it goes and who writes it
+#   clara setup             prepare what Clara needs (Python, models, menu), then choose the summary;
+#                           --environment prepares only
 #   clara devices           list audio input devices, by the names to use in the config
 #   clara doctor            check the setup (tools, audio devices, models, summary providers)
 #   clara --version         which release and commit is installed (also: clara version)
 set -euo pipefail
 
-APP_DIR="${CLARA_APP_DIR:-$HOME/.local/share/clara}"
-PY="$APP_DIR/venv/bin/python"
+# The code is wherever this file is (following links: ~/.local/bin/clara, or Homebrew's bin);
+# the environment (venv) always lives in ~/.local/share/clara, built by `clara setup`.
+APP_DIR="${CLARA_APP_DIR:-$(cd "$(dirname "$(realpath "$0")")" && pwd)}"
+DATA_DIR="${CLARA_DATA_DIR:-$HOME/.local/share/clara}"
+PY="$DATA_DIR/venv/bin/python"
 AUDIO="$APP_DIR/clara-audio"   # builds and removes "Clara Call Output" (clara-audio.swift)
 
 die()    { echo "clara: $*" >&2; exit 1; }
@@ -228,10 +232,82 @@ cmd_voices() { "$PY" "$APP_DIR/transcribe.py" --voices; }
 
 # Asks in the terminal and edits config.toml itself, so it reads no config here: a broken one is
 # reported by clara_setup.py, which never writes over it.
+# Python 3.12 to build the venv with: CLARA_PYTHON, else Homebrew's, else the PATH's.
+find_python() {
+  local p
+  for p in "${CLARA_PYTHON:-}" "$(command -v brew >/dev/null && echo "$(brew --prefix python@3.12 2>/dev/null)/bin/python3.12")" \
+           "$(command -v python3.12 || true)"; do
+    [[ -n "$p" && -x "$p" ]] && { echo "$p"; return 0; }
+    [[ -n "${CLARA_PYTHON:-}" ]] && break   # an explicit choice that doesn't exist is an error, not a hint to look elsewhere
+  done
+  return 1
+}
+
+# Everything Clara needs besides its code, each step only when something is missing, so a second
+# run does nothing (ARCHITECTURE §4.4). Bash, because it must work before the venv exists.
+prepare_environment() {
+  local venv="$DATA_DIR/venv" py conf_dir="${XDG_CONFIG_HOME:-$HOME/.config}/clara" plugins
+
+  if [[ ! -x "$venv/bin/python" ]]; then
+    py=$(find_python) || die "Python 3.12 not found: brew install python@3.12"
+    echo "→ Python environment in $venv"
+    mkdir -p "$DATA_DIR"
+    "$py" -m venv "$venv" || die "couldn't create the Python environment in $venv"
+  fi
+
+  # The lock the venv was built from is kept inside it: delete the venv and the record goes too.
+  if ! cmp -s "$APP_DIR/requirements.lock" "$venv/requirements.lock"; then
+    echo "→ Python packages (requirements.lock)"
+    "$venv/bin/pip" install --quiet --upgrade pip
+    "$venv/bin/pip" install --quiet --require-hashes --no-deps -r "$APP_DIR/requirements.lock" \
+      || die "installing the Python packages failed (see above)"
+    "$venv/bin/pip" check || die "the installed Python packages are inconsistent (see above)"
+    cp "$APP_DIR/requirements.lock" "$venv/requirements.lock"
+  fi
+
+  # The starter config lists every key with its default, SUMMARY commented out. An old bash config
+  # is never converted or touched: the settings are moved by hand (README, "Config").
+  if [[ ! -f "$conf_dir/config.toml" ]]; then
+    if [[ -f "$conf_dir/config" ]]; then
+      echo "→ Config: $conf_dir/config is no longer read. Write your settings as TOML in"
+      echo "  $conf_dir/config.toml (README, \"Config\"), then run clara setup again."
+      return 0
+    fi
+    echo "→ Starter config in $conf_dir/config.toml"
+    mkdir -p "$conf_dir"
+    "$PY" "$APP_DIR/clara_config.py" --template >"$conf_dir/config.toml"
+  fi
+
+  local cfg; cfg=$("$PY" "$APP_DIR/clara_config.py" --shell) || exit 1
+  eval "$cfg"
+  if [[ ! -d "$MODEL" && ! -d "${HF_HOME:-$HOME/.cache/huggingface}/hub/models--${MODEL//\//--}" ]]; then
+    echo "→ Downloading the Whisper model (~3 GB, one time only — after this everything runs offline)"
+    "$PY" "$APP_DIR/transcribe.py" --warmup \
+      || echo "  (Transcription works without it; speakers on the call are then all \"Others\".)"
+  fi
+
+  if [[ -d /Applications/SwiftBar.app || -d "$HOME/Applications/SwiftBar.app" ]]; then
+    plugins=$(defaults read com.ameba.SwiftBar PluginDirectory 2>/dev/null || echo "$DATA_DIR/menubar")
+    if [[ "$(readlink "$plugins/clara.5s.sh" 2>/dev/null)" != "$APP_DIR/clara-menu.sh" ]]; then
+      echo "→ Menu bar (SwiftBar) plugin in $plugins"
+      mkdir -p "$plugins"
+      ln -sf "$APP_DIR/clara-menu.sh" "$plugins/clara.5s.sh"
+      defaults write com.ameba.SwiftBar PluginDirectory "$plugins"
+    fi
+  fi
+}
+
+# Prepares the environment, then asks how summaries are written (clara_setup.py), unless
+# --environment: that only prepares, asks nothing, and is what install.sh runs.
 cmd_setup() {
-  need_app
-  [[ -f "$APP_DIR/clara_setup.py" ]] || die "Clara is not installed in $APP_DIR — run ./install.sh"
-  exec "$PY" "$APP_DIR/clara_setup.py" "$@"
+  local only_env=0 a args=()
+  for a in "$@"; do
+    if [[ "$a" == --environment ]]; then only_env=1; else args+=("$a"); fi
+  done
+  [[ -f "$APP_DIR/clara_config.py" && -f "$APP_DIR/clara_setup.py" ]] || die "Clara is not installed in $APP_DIR"
+  prepare_environment
+  [[ "$only_env" == 1 ]] && return 0
+  exec "$PY" "$APP_DIR/clara_setup.py" ${args[@]+"${args[@]}"}
 }
 
 # The recorder's own list, so a listed name is one it opens (record.py --list).
@@ -269,7 +345,8 @@ cmd_doctor() {
   fi
 
   if [[ -x "$PY" && -f "$APP_DIR/transcribe.py" ]]; then doc_ok "transcriber in $APP_DIR"
-  else doc_fail "transcriber not installed in $APP_DIR — run ./install.sh"; fi
+  elif [[ ! -x "$PY" ]]; then doc_fail "Python environment missing in $DATA_DIR — run clara setup"
+  else doc_fail "transcriber not installed in $APP_DIR"; fi
   # Informational: an install from before versions still works.
   if [[ -s "$APP_DIR/installed-version" ]]; then echo "  · $(cat "$APP_DIR/installed-version")"
   else echo "  · version unknown (installed before versions) — run ./install.sh"; fi
@@ -294,7 +371,8 @@ cmd_doctor() {
 # Settings come from config.toml through clara_config.py, the one table of keys and defaults
 # (ARCHITECTURE §6). Read for known commands only, so the usage still prints with a broken config.
 need_app() {
-  [[ -x "$PY" && -f "$APP_DIR/clara_config.py" ]] || die "Clara is not installed in $APP_DIR — run ./install.sh"
+  [[ -f "$APP_DIR/clara_config.py" ]] || die "Clara is not installed in $APP_DIR"
+  [[ -x "$PY" ]] || die "Clara isn't set up: run clara setup"
 }
 
 load_config() {
@@ -353,5 +431,5 @@ case "${1:-}" in
   devices) cmd_devices ;;
   doctor)  cmd_doctor ;;
   --version|version) cmd_version ;;
-  *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac
