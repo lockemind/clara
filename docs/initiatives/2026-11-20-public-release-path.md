@@ -206,6 +206,8 @@ Phase 0: a search of every tracked file for the employer, client, project and co
 
 Phase 3 gate, 2026-12-04 (53 commits, every tracked file and every added line in history): authors and committers are all the owner's GitHub no-reply address; no employer name; the owner's name only in `LICENSE`; emails only `me@example.com` in tests; no home-folder or temp paths; no hardware IDs; the only key-like string is the fake one in a test. Device names from the owner's setup (two `DELL U2518D` monitors, `Realtek USB2.0 Audio`, `Insta360 Link`, `AirPods Pro`, `Microsoft Teams Audio`, the hand-made `Calls Output Realtek`) are in specs, tests and archived changes, added after phase 0's scrub; the owner chose to keep them as realistic examples and not to rewrite history. The client, project and colleague names from phase 0 were not searched for by name, since that list is not kept in the repo; the owner can run `git log --all -p | grep -i <name>` with it.
 
+First full CI runs on a clean Mac, 2026-12-04: the first failed 23 command-line tests in `test_clara_status.py`, which since `setup-environment` had quietly used the owner's installed venv in `~/.local/share/clara` (fixed in `5f50f0f`; `scripts/check.sh` now runs the unit tests with an empty `HOME`, so such a dependency fails before a push). The second passed every step in 2 min 26 s, the lock's 122 packages installing in 1 min 19 s. The release `v0.1.0` is unaffected: only the test file was wrong.
+
 ## Follow-ups
 
 - ~~Owner: check the employer's position on publishing this before phase 3.~~ Settled 2026-12-04: the owner's own work.
