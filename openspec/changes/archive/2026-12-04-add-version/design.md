@@ -62,4 +62,9 @@ The full install always runs pip and saves the copy too, so the next `--update` 
 
 ## Findings & wrong turns
 
-_Filled in during apply._
+- **Commit before `--update`.** With edits not yet committed, the recorded line honestly says `+ uncommitted changes`; the change's code was committed first (`80332cc`) so the real install names a clean commit. The archive commit that follows only touches docs and specs, so the installed version still names the code that runs.
+- **`--update` on the real install:** 4 s the first time, including `pip install` (no saved `requirements.txt` yet), and "Python packages unchanged" the second time. Every app file and `requirements.txt` matched the repo by `cmp`; `clara --version`, `status --json` and `doctor` all named `80332cc`, the HEAD at the time.
+- **Without an install** (`HOME` pointed at an empty temp folder): the message and exit 1, nothing created. An unknown option prints the usage and exits 2.
+- *Wrong turn:* the first status test for the version wrote `installed-version` into the temp app folder but ran `clara_status.py` from the repo (as the other JSON tests do), so it read the repo's folder and got `null`. The test now runs the app folder's link, which is the case design §3 is about.
+- The usage is printed from fixed script lines (`sed -n '2,17p'`); adding the `--version` line meant widening that range.
+- `openspec/config.yaml`'s tasks rule and apply guidance told future changes to copy files by hand; they now say `./install.sh --update`.

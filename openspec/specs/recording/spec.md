@@ -100,7 +100,7 @@ Verified by: manual
 
 ### Requirement: Status as JSON
 
-`clara status --json` SHALL print exactly one JSON object followed by a newline on standard output, and nothing else there, and exit 0. Its fields SHALL be `schema`, `state`, `session`, `warnings`, `pending`, `failed`, `transcribing` and `config`. Without `--json`, `clara status` SHALL print the same text as before.
+`clara status --json` SHALL print exactly one JSON object followed by a newline on standard output, and nothing else there, and exit 0. Its fields SHALL be `schema`, `state`, `session`, `warnings`, `pending`, `failed`, `transcribing`, `config` and `version` (the line `clara --version` prints, or `null` when no version was recorded). Without `--json`, `clara status` SHALL print the same text as before.
 
 Verified by: unit
 
@@ -111,6 +111,10 @@ Verified by: unit
 #### Scenario: Text output unchanged
 - **WHEN** the user runs `clara status` without `--json` while idle
 - **THEN** it prints "Not recording." as before
+
+#### Scenario: Version
+- **WHEN** the install recorded `clara 0.1.0 (a1b2c3d, installed 2026-12-04)`
+- **THEN** `version` is `"clara 0.1.0 (a1b2c3d, installed 2026-12-04)"`; with no recorded version it is `null`
 
 ### Requirement: Recording state and session in the status JSON
 
