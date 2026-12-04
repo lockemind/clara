@@ -1,3 +1,5 @@
+# Top-level packages and why each is here. After editing, run scripts/lock.sh to regenerate
+# requirements.lock (what install.sh installs), then ./install.sh --update.
 mlx-whisper==0.4.3
 silero-vad==6.2.3
 pyannote.audio==4.0.7

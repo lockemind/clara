@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs Clara, the local call-transcription pipeline. Run from this folder: ./install.sh
 #   ./install.sh --update   only the app files, the audio helper and the version (and the Python
-#                           packages if requirements.txt changed): the quick way to install edits
+#                           packages if requirements.lock changed): the quick way to install edits
 set -euo pipefail
 
 UPDATE=0
@@ -49,21 +49,25 @@ install_app_files() {
   version_line >"$APP_DIR/installed-version"
 }
 
-# Python packages from requirements.txt; the copy saved beside the venv tells --update whether they changed.
+# Every Python package at its locked version, checked by hash (requirements.lock, made by
+# scripts/lock.sh). --no-deps: the lock already lists everything, so pip resolves nothing.
+# The copy saved beside the venv tells --update whether the lock changed.
 install_packages() {
   "$APP_DIR/venv/bin/pip" install --quiet --upgrade pip
-  "$APP_DIR/venv/bin/pip" install --quiet -r "$HERE/requirements.txt"
-  cp "$HERE/requirements.txt" "$APP_DIR/requirements.txt"
+  "$APP_DIR/venv/bin/pip" install --quiet --require-hashes --no-deps -r "$HERE/requirements.lock"
+  "$APP_DIR/venv/bin/pip" check
+  cp "$HERE/requirements.lock" "$APP_DIR/requirements.lock"
+  rm -f "$APP_DIR/requirements.txt"   # what --update compared before the lock
 }
 
 if [[ "$UPDATE" == 1 ]]; then
   [[ -x "$APP_DIR/venv/bin/python" && -f "$APP_DIR/clara" ]] \
     || { echo "Clara is not installed yet: run ./install.sh first"; exit 1; }
   install_app_files
-  if cmp -s "$HERE/requirements.txt" "$APP_DIR/requirements.txt"; then
+  if cmp -s "$HERE/requirements.lock" "$APP_DIR/requirements.lock"; then
     echo "→ Python packages unchanged"
   else
-    echo "→ Python packages (requirements.txt changed)"
+    echo "→ Python packages (requirements.lock changed)"
     install_packages
   fi
   echo; echo "Updated: $(cat "$APP_DIR/installed-version")"

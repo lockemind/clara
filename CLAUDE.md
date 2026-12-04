@@ -21,10 +21,10 @@ Records calls on macOS (mic + call audio as two tracks) and transcribes them on-
 `install.sh` copies `clara`, `clara-menu.sh`, `record.py`, `transcribe.py`, `clara_config.py`, `clara_status.py`, `clara_providers.py` and `clara_setup.py` into `~/.local/share/clara/`, which has its own venv, builds `clara-audio` there from `clara-audio.swift`, and records the version and commit in `installed-version`. `~/.local/bin/clara` points there. After changing a file, update the installed copy (not during a recording), or the user's next call still runs the old code:
 
 ```bash
-./install.sh --update   # app files, audio helper, version; Python packages only if requirements.txt changed
+./install.sh --update   # app files, audio helper, version; Python packages only if requirements.lock changed
 ```
 
-Don't copy files by hand: `clara --version` would then name a commit that isn't what runs. A new Python dependency goes into `requirements.txt` (pinned); `--update` installs it.
+Don't copy files by hand: `clara --version` would then name a commit that isn't what runs. Python packages are installed from `requirements.lock` (every package pinned, hash-checked). To add or change one, edit `requirements.txt` (top-level packages and why), run `scripts/lock.sh` (needs `uv`: `brew install uv`), then `./install.sh --update`; commit both files. Never edit the lock by hand.
 
 ## Testing
 

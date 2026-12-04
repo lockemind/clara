@@ -34,7 +34,8 @@ clara/
 ├── clara_providers.py # the summary providers, API-key lookup, and `--check` for clara doctor (5.9)
 ├── clara_setup.py  # `clara setup`: asks how summaries are written and edits config.toml (5.9)
 ├── install.sh      # Homebrew deps, venv, starter config.toml, model warm-up, symlink into ~/.local/bin
-├── requirements.txt # pinned Python dependencies, installed into the venv
+├── requirements.txt # top-level Python dependencies, pinned, each with why it is there
+├── requirements.lock # every package at an exact version with hashes, made from requirements.txt by scripts/lock.sh; what install.sh installs
 ├── tests/          # unit tests for the pure logic in transcribe.py (unittest, no audio or model)
 └── README.md       # User-facing setup and usage
 ```
@@ -43,6 +44,7 @@ Runtime dependencies:
 
 | Dependency | Role |
 |---|---|
+| `requirements.lock` | The Python packages, all 122 at exact versions with the hashes of their files, for Python 3.12 on Apple Silicon (macOS 14+). `install.sh` installs it with `--require-hashes --no-deps` and runs `pip check`, so every install gets the set that was tested |
 | `sounddevice` (PortAudio) | `record.py` records two audio inputs into two WAV files. It is also where device names come from: `record.py --list` for `clara devices` and `--check` for `clara doctor`, so a listed or checked name is one the recorder opens |
 | `ffmpeg` | Decodes the WAVs for Python |
 | **BlackHole 2ch** | Virtual audio device that receives the call app's output so it can be recorded |
@@ -60,7 +62,7 @@ Installed layout:
 
 ```
 ~/.local/share/clara/              # app: clara, clara-menu.sh, clara-audio (built), record.py, transcribe.py, clara_config.py, clara_status.py, clara_providers.py, clara_setup.py, venv/,
-                                   #   installed-version ("clara 0.1.0 (<commit>, installed <date>)"), requirements.txt (as last installed, for --update)
+                                   #   installed-version ("clara 0.1.0 (<commit>, installed <date>)"), requirements.lock (as last installed, for --update)
 ~/.local/bin/clara                 # symlink → app/clara
 ~/.config/clara/config.toml        # config (TOML), see §6
 ~/.config/clara/voices.json        # known voices

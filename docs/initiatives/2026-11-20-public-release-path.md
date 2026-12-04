@@ -199,7 +199,7 @@ Phase 0: a search of every tracked file for the employer, client, project and co
 - ~~Decide the public repository name.~~ Settled 2026-12-04: `github.com/lockemind/clara`. Nothing is pushed there without the owner's explicit permission for that push.
 - Decide whether to publish only after phase 2. The config format, the JSON contract, the `SUMMARY` values and flags, and the transcript front matter are free to break now and become compatibility promises once published; phases 1 and 2 settle them.
 - ~~Check that a tap can build the venv and that the Swift app builds without Xcode.~~ Done as desk research; see *Packaging spikes*. Both hold, with the `clara setup` shape for the venv.
-- Before phase 3: produce a full lock file (torch and torchaudio are unpinned today), and try `brew install` of a draft formula plus `clara setup` on a clean user account.
+- ~~Before phase 3: produce a full lock file (torch and torchaudio are unpinned today)~~ Done 2026-12-04 (`lock-dependencies`): `requirements.lock`, hash-checked, made by `scripts/lock.sh` with `uv`. Still to do: try `brew install` of a draft formula plus `clara setup` on a clean user account.
 - Before phase 4: decide how the app keeps its microphone grant across upgrades (a self-signed certificate is the candidate), and test it, since ad hoc signing loses the grant on every rebuild.
 - Decide whether English and Portuguese stay the default languages or setup asks.
 - Not planned, noted for later: `voices.json` should record which model made each embedding, or a future diarization model change silently invalidates the library.
