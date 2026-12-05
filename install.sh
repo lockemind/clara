@@ -48,6 +48,9 @@ install_app_files() {
   swiftc -O "$HERE/clara-audio.swift" -o "$APP_DIR/clara-audio.new"
   mv "$APP_DIR/clara-audio.new" "$APP_DIR/clara-audio"
 
+  echo "→ Menu bar app (clara setup installs it in ~/Applications, signed with your certificate)"
+  "$HERE/menubar/build.sh" "$APP_DIR"
+
   version_line >"$APP_DIR/installed-version"
 }
 

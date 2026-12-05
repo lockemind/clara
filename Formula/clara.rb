@@ -27,6 +27,9 @@ class Clara < Formula
   def install
     libexec.install APP_FILES
     system "swiftc", "-O", "clara-audio.swift", "-o", libexec/"clara-audio"
+    # The menu bar app, ad hoc signed here; `clara setup` installs it in ~/Applications and signs it
+    # with the user's own certificate, which a formula can't reach (keychain) and must not share.
+    system "bash", "menubar/build.sh", libexec
     # An archive has no git history: the release is the version.
     (libexec/"installed-version").write "clara #{version} (Homebrew, installed #{Time.now.strftime("%F")})\n"
     # Not a plain link: clara would follow it to the versioned Cellar folder, which `brew upgrade`

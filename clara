@@ -302,6 +302,67 @@ prepare_environment() {
       defaults write com.ameba.SwiftBar PluginDirectory "$plugins"
     fi
   fi
+
+  install_menu_app
+}
+
+# The menu bar app is signed with the user's own certificate, not ad hoc: macOS ties the microphone
+# permission to the signature, and an ad hoc rebuild (every upgrade) loses it
+# (docs/initiatives/2026-12-04-mic-permission-signing.md).
+SIGNING_CERT="Clara Local Signing"
+
+# Creates the self-signed code-signing certificate in the login keychain, once. LibreSSL from
+# macOS, so Homebrew's OpenSSL isn't needed; the PKCS#12 passphrase is random and thrown away.
+ensure_signing_cert() {
+  security find-identity -p codesigning 2>/dev/null | grep -qF "\"$SIGNING_CERT\"" && return 0
+  echo "→ Signing certificate \"$SIGNING_CERT\" in your login keychain (for the menu bar app)"
+  local tmp rc=0; tmp=$(mktemp -d)
+  printf '[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=%s\n[ext]\nbasicConstraints=critical,CA:false\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=critical,codeSigning\n' \
+    "$SIGNING_CERT" >"$tmp/cert.cnf"
+  local pass; pass=$(/usr/bin/openssl rand -hex 16)
+  /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -config "$tmp/cert.cnf" \
+      -keyout "$tmp/key.pem" -out "$tmp/cert.pem" 2>/dev/null \
+    && P12PASS="$pass" /usr/bin/openssl pkcs12 -export -inkey "$tmp/key.pem" -in "$tmp/cert.pem" \
+      -out "$tmp/cert.p12" -passout env:P12PASS 2>/dev/null \
+    && security import "$tmp/cert.p12" -k "$HOME/Library/Keychains/login.keychain-db" -P "$pass" \
+      -T /usr/bin/codesign >/dev/null || rc=1
+  rm -rf "$tmp"
+  return "$rc"
+}
+
+# Installs the built Clara.app in ~/Applications (CLARA_APPS_DIR moves it, for tests) when it is
+# missing or differs, signed with the user's certificate, and opens it. A failure is reported and
+# leaves the previous app in place; it never stops setup.
+install_menu_app() {
+  local built="$APP_DIR/Clara.app" app stamp
+  [[ -d "$built" ]] || return 0
+  app="${CLARA_APPS_DIR:-$HOME/Applications}/Clara.app"
+  # What this install would contain: the app and the code folder it runs. Same stamp and still
+  # signed by the certificate: nothing to do, so an upgrade with no app change asks nothing.
+  stamp=$({ cat "$built/Contents/MacOS/Clara" "$built/Contents/Info.plist"; echo "$APP_DIR"; } | shasum -a 256 | cut -d' ' -f1)
+  if [[ "$(cat "$app/Contents/Resources/clara-build" 2>/dev/null)" == "$stamp" ]] \
+     && codesign -dvv "$app" 2>&1 | grep -qxF "Authority=$SIGNING_CERT"; then
+    return 0
+  fi
+  ensure_signing_cert || { echo "  Couldn't create the signing certificate; the menu bar app is not installed."; return 0; }
+  echo "→ Menu bar app in $app"
+  mkdir -p "$(dirname "$app")"
+  rm -rf "$app.new" && cp -R "$built" "$app.new"
+  printf '%s\n' "$APP_DIR" >"$app.new/Contents/Resources/clara-app-dir"
+  printf '%s\n' "$stamp" >"$app.new/Contents/Resources/clara-build"
+  echo "  Signing it. If macOS asks for your login password to use \"$SIGNING_CERT\", type it and"
+  echo "  choose Always Allow: then later upgrades sign without asking, and the app keeps its microphone permission."
+  # codesign waits about ten minutes on an unanswered keychain dialog; give up sooner.
+  if ! timeout 120 codesign --force -s "$SIGNING_CERT" "$app.new" 2>/dev/null; then
+    rm -rf "$app.new"
+    echo "  The app wasn't signed (the keychain dialog was cancelled or not answered in 2 minutes)."
+    echo "  Run clara setup again to retry; the previous menu bar app, if any, is unchanged."
+    return 0
+  fi
+  pkill -f "$app/Contents/MacOS/Clara" 2>/dev/null || true   # the running copy, before it's replaced
+  rm -rf "$app" && mv "$app.new" "$app"
+  # Opened only from the real place: an app opened from a test folder would register that folder to start at login.
+  [[ -n "${CLARA_APPS_DIR:-}" ]] || open "$app" 2>/dev/null || echo "  Couldn't open $app; open it from Finder."
 }
 
 # Prepares the environment, then asks how summaries are written (clara_setup.py), unless
