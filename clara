@@ -337,9 +337,10 @@ install_menu_app() {
   local built="$APP_DIR/Clara.app" app stamp
   [[ -d "$built" ]] || return 0
   app="${CLARA_APPS_DIR:-$HOME/Applications}/Clara.app"
-  # What this install would contain: the app and the code folder it runs. Same stamp and still
-  # signed by the certificate: nothing to do, so an upgrade with no app change asks nothing.
-  stamp=$({ cat "$built/Contents/MacOS/Clara" "$built/Contents/Info.plist"; echo "$APP_DIR"; } | shasum -a 256 | cut -d' ' -f1)
+  # What this install would contain: the app's sources (recorded by menubar/build.sh; the binary
+  # itself differs between builds) and the code folder it runs. Same stamp and still signed by the
+  # certificate: nothing to do, so an upgrade with no app change neither re-signs nor restarts it.
+  stamp=$({ cat "$built/Contents/Resources/clara-source" 2>/dev/null || cat "$built/Contents/MacOS/Clara"; echo "$APP_DIR"; } | shasum -a 256 | cut -d' ' -f1)
   if [[ "$(cat "$app/Contents/Resources/clara-build" 2>/dev/null)" == "$stamp" ]] \
      && codesign -dvv "$app" 2>&1 | grep -qxF "Authority=$SIGNING_CERT"; then
     return 0

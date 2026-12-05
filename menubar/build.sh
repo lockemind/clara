@@ -14,6 +14,9 @@ rm -rf "$app.new"
 mkdir -p "$app.new/Contents/MacOS" "$app.new/Contents/Resources"
 sed "s/VERSION/$version/g" "$here/Info.plist" >"$app.new/Contents/Info.plist"
 swiftc -O -parse-as-library "$here/Clara.swift" -o "$app.new/Contents/MacOS/Clara"
+# What the app is built from: clara setup compares this, not the binary (swiftc's output differs
+# between builds of the same source), to tell whether the installed app needs replacing.
+cat "$here/Clara.swift" "$here/Info.plist" "$here/../VERSION" | shasum -a 256 | cut -d' ' -f1 >"$app.new/Contents/Resources/clara-source"
 codesign --force -s - "$app.new" 2>/dev/null
 # Replaced in one step, so a failed build keeps the previous app.
 rm -rf "$app" && mv "$app.new" "$app"
