@@ -17,7 +17,7 @@ Because you're on a separate file, Clara always knows which lines are yours ("Me
 
 `clara stop` ends the recording, and the transcription starts in the background.
 
-With SwiftBar installed you can do both from the menu bar instead: a red dot shows while recording, **Start** lets you pick the kind of summary, then asks for the call's name, and **Stop recording** ends it.
+You can do both from the menu bar instead, with Clara's own app: a red dot shows while recording, **Start** lets you pick the kind of summary, then asks for the call's name, and **Stop recording** ends it. The app is signed with a certificate made just for your Mac, so macOS remembers that it may use the microphone even after Clara is upgraded.
 
 ## 2. After the call: making the transcript
 

@@ -189,7 +189,14 @@ Folder naming: `YYYY-MM-DD_HHMM_<slug>`. The slug is the lowercase title with no
 
 Every command except the usage first reads the config (§6). A config error stops it with the message and exit 1 before anything else happens, so a bad config never half-starts a recording. `clara status` skips the bash step and lets `clara_status.py` read the config, so the menu pays for one Python start every 5 s, not two.
 
-### 4.4.1 Menu bar (`clara-menu.sh`)
+### 4.4.1 Menu bar (`Clara.app`, and the older `clara-menu.sh`)
+
+**`Clara.app`** (`menubar/Clara.swift`, built by `menubar/build.sh` with `swiftc`, no Xcode) is a SwiftUI `MenuBarExtra` agent app (`LSUIElement`, bundle id `io.github.lockemind.clara`). It is a shell over the CLI: every 5 s it runs `clara status --json` and shows `◯` / red `● <m>m<ss>s` / `⚠` from `state`, the `warnings`, and the queue from `pending`/`failed`/`transcribing`; its actions run `clara start|stop|import|summarize` as child processes off the main thread, with dialogs (`NSAlert`, `NSOpenPanel`) back on it. Summaries use `clara summarize --background --json`: `exists` and `consent_needed` become the replace and consent dialogs (Cancel the default), re-running with `--overwrite` / `--allow-cloud`; the consent dialog adds "Send it to <cloud_label> anyway?" since the JSON reason leaves the destination out. It finds `clara` from `Contents/Resources/clara-app-dir`, which `clara setup` writes before signing, and runs it with a `PATH` that includes Homebrew and `~/.local/bin`. First launch registers it to start at login (`SMAppService.mainApp`); the toggle is the user's after that. `--probe menu|start|stop|import|summarize …` runs one action with scripted dialog answers and prints what the menu would show, for tests.
+
+- **Microphone.** The recorder is the app's child, and macOS attributes a child's microphone use to the responsible app, so the recording gets the app's permission: no launchd job. The permission is tied to the code signature: `clara setup` signs the app with a per-user self-signed certificate ("Clara Local Signing", created once in the login keychain with `codesign`-only access), so a rebuilt app keeps it; an ad hoc signature would lose it on every upgrade (`docs/initiatives/2026-12-04-mic-permission-signing.md`). The first signing shows one keychain dialog, answered "Always Allow"; `codesign` runs under a 2-minute `timeout`, since it waits about ten minutes on an unanswered dialog.
+- **Install.** `clara setup` copies `$APP_DIR/Clara.app` to `~/Applications/Clara.app` (`CLARA_APPS_DIR` moves it, for tests, and then it isn't opened) when the stamp in `Contents/Resources/clara-build` differs: a hash of the app's sources, recorded by `build.sh` (`clara-source`, since `swiftc`'s output differs between builds), and the code folder. Unchanged and still signed by the certificate: nothing is done, so an update neither re-signs nor restarts the app. Otherwise it signs the copy, quits the running app, waits for it, replaces it and opens it.
+
+**`clara-menu.sh`**, the SwiftBar plugin below, still works and is linked by `clara setup` when SwiftBar is installed; it goes away in a later change.
 
 A SwiftBar plugin, linked into SwiftBar's plugin folder as `clara.5s.sh` by `install.sh` (SwiftBar runs it every 5 s). It shows `◯` / `● <elapsed>` / `⚠` from the first line of `clara status` and lists the rest of that output under the menu. Menu items call the script itself with `ask`, `stop`, `import`, `summarize` or `open`.
 
@@ -214,7 +221,7 @@ A SwiftBar plugin, linked into SwiftBar's plugin folder as `clara.5s.sh` by `ins
 | `pending` | integer | Sessions with a `done` marker, as the text counts them |
 | `failed` | integer | Sessions with a `failed` marker |
 | `transcribing` | boolean | `true` while the pid in `.raw/.lock` is alive (5.1) |
-| `config` | object | `calls_dir` (absolute) and `summary` (the configured `SUMMARY`), so a menu needs no other way to read the config |
+| `config` | object | `calls_dir` (absolute), `summary` (the configured `SUMMARY`) and `cloud_label` (the cloud slot as menus name it: "Claude", "Claude API" or the base URL's host), so a menu needs no other way to read the config |
 | `version` | string or null | The line `clara --version` prints, read from `installed-version` beside `clara_status.py`; `null` for an install from before versions |
 
 When the command can't run (an invalid config, an unknown option), the object is `{"schema": 1, "error": "<message>"}` with the text output's message minus its `clara: ` prefix, and the exit status is 1. With no venv at all ("Clara is not installed"), there is nothing to build JSON with: the message goes to standard error and standard output is empty.

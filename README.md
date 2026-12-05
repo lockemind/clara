@@ -66,14 +66,14 @@ Run `clara doctor` after the audio setup, and whenever a transcript is missing t
 
 ### From the menu bar
 
-With [SwiftBar](https://swiftbar.app) installed, Clara gets a menu bar item: `◯` when idle, a red `● 12m34s` while recording. **Start** opens a submenu with the summary modes: **Cloud summary (…)**, named after your cloud provider (`--cloud`), **Private summary** (`--private`) and **No summary** (`--no-summary`), with your config's `SUMMARY` marked as the default. Each asks for the call title, which can be left empty. **Stop recording** is the same as `clara stop`. Under the menu, `clara status`'s warnings and the transcription queue are listed.
+`clara setup` installs **Clara.app** in `~/Applications` and opens it: a menu bar item showing `◯` when idle, a red `● 12m34s` while recording, and `⚠` if a recording ended unexpectedly. **Start** opens a submenu with the summary modes: **Cloud summary (…)**, named after your cloud provider (`--cloud`), **Private summary** (`--private`) and **No summary** (`--no-summary`), with your config's `SUMMARY` marked as the default. Each asks for the call title, which can be left empty. **Stop recording** is the same as `clara stop`. The menu also lists `clara status`'s warnings and the transcription queue, and has **Start at login** (on until you untick it) and the installed version.
 
-```bash
-brew install --cask swiftbar   # without admin rights: add --appdir ~/Applications
-clara setup                    # links the plugin into SwiftBar's plugin folder
-```
+Two one-time prompts:
 
-The menu starts the recorder through launchd rather than as a child of SwiftBar, which can't get microphone access: started from SwiftBar, both tracks record as silence.
+- **The first time setup signs the app**, macOS asks for your login password to use the "Clara Local Signing" certificate that setup created for you. Type it and choose **Always Allow**. The app is signed with your own certificate so that it keeps its microphone permission when Clara is upgraded; an app built from source without one would ask again after every upgrade.
+- **The first recording you start from the app** asks for microphone access for "Clara". Allow it.
+
+The SwiftBar plugin still works if you use [SwiftBar](https://swiftbar.app) (`clara setup` links it into SwiftBar's plugin folder); it starts the recorder through launchd, since SwiftBar can't get microphone access. It will be removed now that the app does the same.
 
 To start and stop from a hotkey instead, bind `clara start` and `clara stop` to **Raycast** script commands or a **Shortcuts** "Run Shell Script" action.
 

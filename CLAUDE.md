@@ -6,6 +6,7 @@ Records calls on macOS (mic + call audio as two tracks) and transcribes them on-
 
 - `clara`: Bash CLI (`start`, `stop`, `status`, `process`, `name`, `voices`, `summarize`, `setup`, `devices`, `doctor`).
 - `clara-audio.swift`: the audio helper (Core Audio). Builds "Clara Call Output" from the current output plus `CAPTURE_DEVICE` on start, switches back and deletes it on stop, and `describe`s for `doctor`. Built with `swiftc`, never committed as a binary.
+- `menubar/`: `Clara.app`, the menu bar app (SwiftUI, a shell over `clara`: `status --json`, `summarize --json`). `menubar/build.sh <dest>` builds it; `clara setup` installs it in `~/Applications` and signs it with the user's "Clara Local Signing" certificate so the microphone permission survives upgrades (ARCHITECTURE §4.4.1). Test its logic with `<app>/Contents/MacOS/Clara --probe …` against a `scripts/test-env.sh` folder; test setup's install with `CLARA_APPS_DIR` set to a temp folder (setup then doesn't open it). `clara-menu.sh` is the older SwiftBar plugin, still linked.
 - `record.py`: the recorder. PortAudio via `sounddevice`, one process for both tracks, stops on SIGTERM.
 - `transcribe.py`: the whole post-call pipeline (VAD → diarization → language choice → Whisper → hallucination filter → Markdown → summary).
 - `clara_config.py`: every config key and default, and the reader of `config.toml` for `clara`, the menu and `transcribe.py`. Stdlib only; never import numpy or `transcribe` from it.

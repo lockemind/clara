@@ -11,14 +11,14 @@
 
 ## 3. Setup installs and signs it
 
-- [ ] 3.1 Add the certificate, copy, sign and open steps to `prepare_environment` (design §6); verify with `bash -n clara`, and with a temp `CLARA_DATA_DIR`, `XDG_CONFIG_HOME` and a temp "install folder" variable for the app (`CLARA_APPS_DIR`, defaulting to `~/Applications`) so the test doesn't touch `~/Applications`: certificate created once, app copied and signed by it, stamp written; a second run copies and signs nothing.
-- [ ] 3.2 Build the app in `install.sh` (both paths) and in `Formula/clara.rb` (`menubar/build.sh libexec`); verify with `bash -n install.sh`, `brew style`, and a local-tap install per ARCHITECTURE §2 (`HOMEBREW_NO_INSTALL_UPGRADE=1`) whose `libexec` has `Clara.app`.
+- [x] 3.1 Add the certificate, copy, sign and open steps to `prepare_environment` (design §6); verify with `bash -n clara`, and with a temp `CLARA_DATA_DIR`, `XDG_CONFIG_HOME` and a temp "install folder" variable for the app (`CLARA_APPS_DIR`, defaulting to `~/Applications`) so the test doesn't touch `~/Applications`: certificate created once, app copied and signed by it, stamp written; a second run copies and signs nothing.
+- [x] 3.2 Build the app in `install.sh` (both paths) and in `Formula/clara.rb` (`menubar/build.sh libexec`); verify with `bash -n install.sh`, `brew style`, and a local-tap install per ARCHITECTURE §2 (`HOMEBREW_NO_INSTALL_UPGRADE=1`) whose `libexec` has `Clara.app`.
 
 ## 4. Docs and integration
 
-- [ ] 4.1 Docs: README (the menu bar section), ARCHITECTURE §2, §4.4.1, §4.4.2, HOW-IT-WORKS (menu bar), CLAUDE.md (layout, testing the app); verify by reading.
-- [ ] 4.2 `scripts/check.sh` passes (unit tests with an empty home, shell syntax, helper and app builds, OpenSpec, formula style).
-- [ ] 4.3 Not during a recording, `./install.sh --update` on the real install: the certificate is created, the app installed in `~/Applications` and signed (the owner answers the keychain dialog "Always Allow"), and opened; a second `--update` signs silently or skips; `clara doctor` "All good.".
+- [x] 4.1 Docs: README (the menu bar section), ARCHITECTURE §2, §4.4.1, §4.4.2, HOW-IT-WORKS (menu bar), CLAUDE.md (layout, testing the app); verify by reading.
+- [x] 4.2 `scripts/check.sh` passes (unit tests with an empty home, shell syntax, helper and app builds, OpenSpec, formula style).
+- [x] 4.3 Not during a recording, `./install.sh --update` on the real install: the certificate is created, the app installed in `~/Applications` and signed (the owner answers the keychain dialog "Always Allow"), and opened; a second `--update` signs silently or skips; `clara doctor` "All good.".
 
 ## Owner checks
 
