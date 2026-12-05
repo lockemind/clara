@@ -341,8 +341,10 @@ install_menu_app() {
   # itself differs between builds) and the code folder it runs. Same stamp and still signed by the
   # certificate: nothing to do, so an upgrade with no app change neither re-signs nor restarts it.
   stamp=$({ cat "$built/Contents/Resources/clara-source" 2>/dev/null || cat "$built/Contents/MacOS/Clara"; echo "$APP_DIR"; } | shasum -a 256 | cut -d' ' -f1)
+  # Captured first: `codesign | grep -q` fails under pipefail when grep stops early (SIGPIPE).
+  local signed; signed=$(codesign -dvv "$app" 2>&1 || true)
   if [[ "$(cat "$app/Contents/Resources/clara-build" 2>/dev/null)" == "$stamp" ]] \
-     && codesign -dvv "$app" 2>&1 | grep -qxF "Authority=$SIGNING_CERT"; then
+     && grep -qxF "Authority=$SIGNING_CERT" <<<"$signed"; then
     return 0
   fi
   ensure_signing_cert || { echo "  Couldn't create the signing certificate; the menu bar app is not installed."; return 0; }
@@ -360,10 +362,13 @@ install_menu_app() {
     echo "  Run clara setup again to retry; the previous menu bar app, if any, is unchanged."
     return 0
   fi
-  pkill -f "$app/Contents/MacOS/Clara" 2>/dev/null || true   # the running copy, before it's replaced
+  # Quit the running copy and wait for it, or `open` races its exit and fails.
+  local i; pkill -f "$app/Contents/MacOS/Clara" 2>/dev/null || true
+  for i in 1 2 3 4 5 6 7 8 9 10; do pgrep -f "$app/Contents/MacOS/Clara" >/dev/null || break; sleep 0.5; done
   rm -rf "$app" && mv "$app.new" "$app"
   # Opened only from the real place: an app opened from a test folder would register that folder to start at login.
-  [[ -n "${CLARA_APPS_DIR:-}" ]] || open "$app" 2>/dev/null || echo "  Couldn't open $app; open it from Finder."
+  [[ -z "${CLARA_APPS_DIR:-}" ]] || return 0
+  open "$app" 2>/dev/null || { sleep 1; open "$app" 2>/dev/null; } || echo "  Couldn't open $app; open it from Finder."
 }
 
 # Prepares the environment, then asks how summaries are written (clara_setup.py), unless
