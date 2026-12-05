@@ -182,7 +182,8 @@ class StatusObjectTest(StatusCase):
     def test_idle(self):
         self.assertEqual(self.status(), {
             "schema": 1, "state": "idle", "session": None, "warnings": [], "pending": 0, "failed": 0,
-            "transcribing": False, "config": {"calls_dir": str(self.calls), "summary": "off"}, "version": None,
+            "transcribing": False, "config": {"calls_dir": str(self.calls), "summary": "off", "cloud_label": "Claude"},
+            "version": None,
         })
 
     def test_recording_for_12_minutes_34_seconds(self):
@@ -251,7 +252,13 @@ class StatusObjectTest(StatusCase):
 
     def test_custom_calls_folder(self):
         self.config('CALLS_DIR = "~/Work/Calls"\nSUMMARY = "local"\n')
-        self.assertEqual(self.status()["config"], {"calls_dir": f"{Path.home()}/Work/Calls", "summary": "local"})
+        self.assertEqual(self.status()["config"], {"calls_dir": f"{Path.home()}/Work/Calls", "summary": "local",
+                                                   "cloud_label": "Claude"})
+
+    def test_cloud_label_for_an_endpoint(self):
+        self.config(f'CALLS_DIR = "{self.calls}"\nSUMMARY_CLOUD_PROVIDER = "openai-compatible"\n'
+                    'SUMMARY_CLOUD_BASE_URL = "https://llm.example.com/v1"\nSUMMARY_CLOUD_MODEL = "m"\n')
+        self.assertEqual(self.status()["config"]["cloud_label"], "llm.example.com")
 
 
 class StatusJsonTest(StatusCase):

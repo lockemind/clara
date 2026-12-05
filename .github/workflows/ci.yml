@@ -36,12 +36,15 @@ jobs:
 
       - name: Shell syntax
         run: |
-          for f in clara clara-menu.sh install.sh scripts/test-env.sh scripts/lock.sh scripts/check.sh .githooks/*; do
+          for f in clara clara-menu.sh install.sh menubar/build.sh scripts/test-env.sh scripts/lock.sh scripts/check.sh .githooks/*; do
             bash -n "$f"
           done
 
       - name: Audio helper builds
         run: swiftc -O clara-audio.swift -o "$RUNNER_TEMP/clara-audio"
+
+      - name: Menu bar app builds
+        run: menubar/build.sh "$RUNNER_TEMP"
 
       - uses: actions/setup-node@v7
         with:

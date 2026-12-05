@@ -14,7 +14,7 @@ step() {  # step NAME COMMAND…: runs it quietly, shows its output only when it
   if out=$("$@" 2>&1); then echo "ok"; else echo "FAILED"; printf '%s\n' "$out" | tail -20 | sed 's/^/    /'; failed+=("$name"); fi
 }
 
-shells() { local f; for f in clara clara-menu.sh install.sh scripts/test-env.sh scripts/lock.sh scripts/check.sh .githooks/*; do bash -n "$f" || return 1; done; }
+shells() { local f; for f in clara clara-menu.sh install.sh menubar/build.sh scripts/test-env.sh scripts/lock.sh scripts/check.sh .githooks/*; do bash -n "$f" || return 1; done; }
 
 cd "$repo" || exit 1
 echo "Checking $(git rev-parse --short HEAD 2>/dev/null || echo "$repo")"
@@ -25,6 +25,8 @@ home=$(mktemp -d); trap 'rm -rf "$home"' EXIT
 step "unit tests (empty home)" env HOME="$home" "$py" -m unittest discover tests
 step "shell syntax" shells
 step "audio helper builds" swiftc -O clara-audio.swift -o "${TMPDIR:-/tmp}/clara-audio-check"
+appdir=$(mktemp -d); trap 'rm -rf "$home" "$appdir"' EXIT
+step "menu bar app builds" menubar/build.sh "$appdir"
 if command -v openspec >/dev/null; then step "openspec validate" openspec validate --all --strict
 else printf '  %-28s%s\n' "openspec validate" "skipped: install it with npm i -g @fission-ai/openspec"; fi
 if command -v brew >/dev/null; then step "formula style" env HOMEBREW_NO_AUTO_UPDATE=1 brew style Formula/clara.rb; fi

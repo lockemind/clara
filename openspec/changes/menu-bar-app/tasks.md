@@ -2,12 +2,12 @@
 
 ## 1. Status
 
-- [ ] 1.1 Add `config.cloud_label` to `clara_status.py` (design §7); verify with `tests/test_clara_status.py`: the object's `config` for the default slot ("Claude") and for an `openai-compatible` base URL (its host), and the idle object's exact keys.
+- [x] 1.1 Add `config.cloud_label` to `clara_status.py` (design §7); verify with `tests/test_clara_status.py`: the object's `config` for the default slot ("Claude") and for an `openai-compatible` base URL (its host), and the idle object's exact keys.
 
 ## 2. The app
 
-- [ ] 2.1 Write `menubar/Info.plist`, `menubar/Clara.swift` (design §2–§5) and `menubar/build.sh`; verify it builds with no errors (`menubar/build.sh <temp>`), the bundle has the plist values and the version from `VERSION`, and `scripts/check.sh` gains an "app builds" step.
-- [ ] 2.2 Drive the app's logic without clicking: run the built app against a temp env (`scripts/test-env.sh`, `SWITCH_OUTPUT = false`) with a debug flag that runs one action and exits (status → label text; start → `clara start` → recording; stop; summarize outcomes `exists`/`consent_needed` mapped to the right dialog text), and check each result; remove nothing the real menu needs. Verify the label is `◯`, then `● 0m0Xs`, then `◯`, and a transcript appears.
+- [x] 2.1 Write `menubar/Info.plist`, `menubar/Clara.swift` (design §2–§5) and `menubar/build.sh`; verify it builds with no errors (`menubar/build.sh <temp>`), the bundle has the plist values and the version from `VERSION`, and `scripts/check.sh` gains an "app builds" step.
+- [x] 2.2 Drive the app's logic without clicking: run the built app against a temp env (`scripts/test-env.sh`, `SWITCH_OUTPUT = false`) with a debug flag that runs one action and exits (status → label text; start → `clara start` → recording; stop; summarize outcomes `exists`/`consent_needed` mapped to the right dialog text), and check each result; remove nothing the real menu needs. Verify the label is `◯`, then `● 0m0Xs`, then `◯`, and a transcript appears.
 
 ## 3. Setup installs and signs it
 

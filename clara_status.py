@@ -124,7 +124,8 @@ def status(values: dict[str, object], now: float | None = None) -> dict:
         "pending": pending,
         "failed": failed,
         "transcribing": alive(read(raw / ".lock")),
-        "config": {"calls_dir": os.path.abspath(calls), "summary": values["SUMMARY"]},
+        "config": {"calls_dir": os.path.abspath(calls), "summary": values["SUMMARY"],
+                   "cloud_label": clara_config.cloud_label(values)},
         "version": installed_version(),
     }
 
