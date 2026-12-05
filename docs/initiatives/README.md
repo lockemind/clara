@@ -6,6 +6,7 @@ Sections: **Status** (open / done / dropped), **Problem**, **Findings**, **Chang
 
 | Date | Initiative | Status |
 |---|---|---|
+| 2026-12-05 | [Native menu bar app](../../openspec/changes/archive/2026-12-05-menu-bar-app/design.md) (OpenSpec change); follow-ups: owner's look at the menu and microphone check from the app, `brew upgrade` keeping the permission at the next release, removing the SwiftBar plugin | done (follow-ups open) |
 | 2026-12-04 | [Microphone permission for a home-built app](2026-12-04-mic-permission-signing.md) | done |
 | 2026-12-04 | [clara setup fetches the speaker model](../../openspec/changes/archive/2026-12-04-setup-speaker-model/design.md) (OpenSpec change) | done |
 | 2026-12-04 | [Homebrew formula](../../openspec/changes/archive/2026-12-04-homebrew-formula/design.md) (OpenSpec change); follow-ups: install on a clean user account (`v0.1.0` released 2026-12-04) | done (follow-ups open) |

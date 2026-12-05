@@ -183,6 +183,8 @@ In this order, because the status contract and the providers both sit on the con
 - Feature parity with `clara-menu.sh` first; the SwiftBar plugin is removed once the app matches it.
 - Early check: can the app start the recorder with the microphone grant attached to the app, so the launchd workaround can go? If not, the workaround moves into the app.
 
+*Phase 4, 2026-12-05 (`menu-bar-app`): `Clara.app` matches the SwiftBar menu plus start at login and the version; `clara setup` signs it with a per-user certificate so upgrades keep the microphone permission; the recorder is its child, so the launchd workaround is gone for the app. Left: the owner's checks, `brew upgrade` at the next release, then removing the SwiftBar plugin.*
+
 ### Phase 5: native capture (initiative first, then an OpenSpec change)
 
 - Spike: a small Swift helper that records mic and system audio through a process tap into the existing session layout (`me.wav`, `others.wav`, `done`).
