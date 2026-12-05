@@ -6,6 +6,7 @@ Sections: **Status** (open / done / dropped), **Problem**, **Findings**, **Chang
 
 | Date | Initiative | Status |
 |---|---|---|
+| 2026-12-05 | [Native capture through a process tap (phase 5 spike)](2026-12-05-process-tap-spike.md); follow-ups: a real call through the tap, the permission from Clara.app | done (follow-ups open) |
 | 2026-12-05 | [Native menu bar app](../../openspec/changes/archive/2026-12-05-menu-bar-app/design.md) (OpenSpec change); follow-ups: owner's look at the menu and microphone check from the app, `brew upgrade` keeping the permission at the next release, removing the SwiftBar plugin | done (follow-ups open) |
 | 2026-12-04 | [Microphone permission for a home-built app](2026-12-04-mic-permission-signing.md) | done |
 | 2026-12-04 | [clara setup fetches the speaker model](../../openspec/changes/archive/2026-12-04-setup-speaker-model/design.md) (OpenSpec change) | done |

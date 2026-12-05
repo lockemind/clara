@@ -191,6 +191,8 @@ In this order, because the status contract and the providers both sit on the con
 - Measure it with the existing method: a 1 kHz tone, track lengths compared, gaps inside speech. Test on the wired headset, on Bluetooth, and across a device change mid-call.
 - If it holds, it becomes the default recorder on macOS 14.4 and later. BlackHole stays as a fallback for at least one release.
 
+*Spike, 2026-12-05 ([process-tap spike](2026-12-05-process-tap-spike.md)): the tap held on every test (headset, AirPods in call mode, call audio only): tone 10.00 s, no cuts, no lost samples, equal track lengths. It survives an output change mid-call; the ~1 s silence at the switch is macOS re-routing the player, which the listener hears too. The API exists from macOS 14.2. Next: the OpenSpec change; a real call through the tap is the owner's check.*
+
 ### After the first release: a vocabulary Clara learns (OpenSpec changes; decided 2026-12-04)
 
 `PROMPT` (names and jargon passed to Whisper as its `initial_prompt`) is written by hand today. The owner wants Clara to improve it from the calls. In order, each its own change:
