@@ -1,6 +1,7 @@
-// clara-audio — the Core Audio side of Clara's call routing: finds output devices, reads and
-// sets the system output, and (later) builds "Clara Call Output". Bash keeps the session logic;
-// every decision about devices lives here, so no device name is ever quoted through a shell.
+// clara-audio — the Core Audio side of Clara: records a call through a process tap (`record`,
+// CAPTURE = "tap"), lists and checks the inputs it opens, and for CAPTURE = "blackhole" builds
+// "Clara Call Output" and switches the system output to it. Bash keeps the session logic; every
+// decision about devices lives here, so no device name is ever quoted through a shell.
 // Build: swiftc -O clara-audio.swift -o clara-audio
 import CoreAudio
 import Foundation
@@ -243,6 +244,174 @@ func describe(capture name: String) throws {
     }
 }
 
+// MARK: - Inputs
+
+func inputDevices() throws -> [Device] { try allDevices().filter(\.isInput) }
+
+func defaultInput() throws -> Device {
+    try Device(try scalar(AudioObjectID(kAudioObjectSystemObject),
+                          address(kAudioHardwarePropertyDefaultInputDevice), AudioObjectID(0)))
+}
+
+/// The input MIC_DEVICE names: "default" (the system input) or an exact name, never a partial one.
+func input(named name: String) throws -> Device {
+    if name == "default" { return try defaultInput() }
+    let found = try inputDevices().filter { $0.name == name }
+    if found.isEmpty { throw AudioError(message: "input device not found: \(name)") }
+    if found.count > 1 { throw AudioError(message: "\(found.count) input devices are called \"\(name)\"") }
+    return found[0]
+}
+
+/// `inputs`: the names `record` opens, one per line, the system input marked (`clara devices`).
+func listInputs() throws {
+    let current = try? defaultInput().uid
+    for d in try inputDevices() { print(d.name + (d.uid == current ? " (default)" : "")) }
+}
+
+/// `check-input NAME…`: exit 1 unless each opens exactly as written (`clara doctor`).
+func checkInputs(_ names: [String]) -> Int32 {
+    let missing = names.filter { (try? input(named: $0)) == nil }
+    for name in missing { print("not found: \(name)") }
+    return missing.isEmpty ? 0 : 1
+}
+
+// MARK: - Recording through a process tap
+
+/// Mono 16-bit PCM. The header's sizes are patched after every write, as Python's `wave` does
+/// for record.py, so a killed recording still opens. Used only from the writer queue.
+final class WavWriter {
+    let handle: FileHandle
+    let rate: Int
+    private(set) var frames = 0
+
+    init(_ path: String, rate: Int) throws {
+        guard FileManager.default.createFile(atPath: path, contents: nil),
+              let handle = FileHandle(forWritingAtPath: path) else { throw AudioError(message: "can't write \(path)") }
+        self.handle = handle
+        self.rate = rate
+        var h = Data()
+        h.append(contentsOf: Array("RIFF".utf8)); h.append(le32(36)); h.append(contentsOf: Array("WAVEfmt ".utf8))
+        h.append(le32(16)); h.append(le16(1)); h.append(le16(1)); h.append(le32(rate)); h.append(le32(rate * 2))
+        h.append(le16(2)); h.append(le16(16)); h.append(contentsOf: Array("data".utf8)); h.append(le32(0))
+        handle.write(h)
+    }
+
+    func append(_ samples: [Float]) {
+        guard !samples.isEmpty else { return }
+        var pcm = Data(capacity: samples.count * 2)
+        for s in samples { pcm.append(le16(Int(Int16(max(-1, min(1, s)) * 32767)))) }
+        handle.write(pcm)
+        frames += samples.count
+        handle.seek(toFileOffset: 4); handle.write(le32(36 + frames * 2))
+        handle.seek(toFileOffset: 40); handle.write(le32(frames * 2))
+        handle.seekToEndOfFile()
+    }
+
+    func close() { handle.closeFile() }
+}
+
+func le32(_ v: Int) -> Data { withUnsafeBytes(of: UInt32(truncatingIfNeeded: v).littleEndian) { Data($0) } }
+func le16(_ v: Int) -> Data { withUnsafeBytes(of: UInt16(truncatingIfNeeded: v).littleEndian) { Data($0) } }
+
+/// The mono mix of one interleaved Float32 buffer; copied, since the buffer lives only during the callback.
+func mono(_ buffer: AudioBuffer) -> [Float] {
+    let ch = Int(max(1, buffer.mNumberChannels))
+    guard let data = buffer.mData else { return [] }
+    let f = data.assumingMemoryBound(to: Float.self)
+    return (0..<(Int(buffer.mDataByteSize) / 4 / ch)).map { i in
+        var sum: Float = 0
+        for c in 0..<ch { sum += f[i * ch + c] }
+        return sum / Float(ch)
+    }
+}
+
+/// `tap-available`: process taps arrived in macOS 14.2; `clara` falls back to BlackHole before that.
+func tapAvailable() -> Bool {
+    if #available(macOS 14.2, *) { return true }
+    return false
+}
+
+/// This process's Core Audio process object, to leave it out of the tap (none until it does audio).
+func ownProcessObject() -> AudioObjectID? {
+    var addr = address(kAudioHardwarePropertyTranslatePIDToProcessObject), pid = getpid()
+    var object = AudioObjectID(kAudioObjectUnknown), size = UInt32(MemoryLayout<AudioObjectID>.size)
+    let status = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr,
+                                            UInt32(MemoryLayout<pid_t>.size), &pid, &size, &object)
+    return status == noErr && object != kAudioObjectUnknown ? object : nil
+}
+
+/// `record SESSION MIC`: the mic to me.wav and everything the Mac plays to others.wav, until
+/// SIGTERM or SIGINT. One private aggregate holds the mic (its clock) and a global tap with drift
+/// correction, so both tracks share a clock and come out the same length (the phase 5 spike,
+/// docs/initiatives/2026-12-05-process-tap-spike.md). Nothing is switched; nothing visible is built.
+@available(macOS 14.2, *)
+func record(session: String, mic name: String) throws {
+    let mic = try input(named: name)
+
+    let tapDescription = CATapDescription(stereoGlobalTapButExcludeProcesses: ownProcessObject().map { [$0] } ?? [])
+    tapDescription.uuid = UUID()
+    tapDescription.name = "Clara call tap"
+    tapDescription.isPrivate = true
+    tapDescription.muteBehavior = .unmuted  // the user still hears the call
+    var tap = AudioObjectID(kAudioObjectUnknown)
+    try check(AudioHardwareCreateProcessTap(tapDescription, &tap), "creating the process tap")
+    defer { AudioHardwareDestroyProcessTap(tap) }
+
+    let description: [String: Any] = [
+        kAudioAggregateDeviceNameKey: "Clara Recorder",
+        kAudioAggregateDeviceUIDKey: "com.clara.recorder.\(UUID().uuidString)",
+        kAudioAggregateDeviceMainSubDeviceKey: mic.uid,
+        kAudioAggregateDeviceIsPrivateKey: 1,
+        kAudioAggregateDeviceIsStackedKey: 0,
+        kAudioAggregateDeviceTapAutoStartKey: 1,
+        kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: mic.uid]],
+        kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: tapDescription.uuid.uuidString,
+                                           kAudioSubTapDriftCompensationKey: 1]],
+    ]
+    var aggregate = AudioObjectID(kAudioObjectUnknown)
+    try check(AudioHardwareCreateAggregateDevice(description as CFDictionary, &aggregate), "building the recorder")
+    defer { AudioHardwareDestroyAggregateDevice(aggregate) }
+
+    let rate = Int(try scalar(aggregate, address(kAudioDevicePropertyNominalSampleRate), Float64(0)))
+    let me = try WavWriter("\(session)/me.wav", rate: rate)
+    let others = try WavWriter("\(session)/others.wav", rate: rate)
+    FileHandle.standardError.write(Data("me.wav: \(mic.name) @ \(rate) Hz\nothers.wav: process tap @ \(rate) Hz\n".utf8))
+
+    // The IO proc only copies; the writer queue writes. The mic's stream comes first, the tap's
+    // last (measured with a tone in the spike).
+    let writer = DispatchQueue(label: "clara.writer")
+    var expected: Float64 = -1, gaps = 0
+    var proc: AudioDeviceIOProcID?
+    try check(AudioDeviceCreateIOProcIDWithBlock(&proc, aggregate, nil) { _, input, time, _, _ in
+        let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
+        let parts = buffers.map(mono), t = time.pointee.mSampleTime
+        writer.async {
+            if expected >= 0 && abs(t - expected) > 0.5 { gaps += 1 }
+            expected = t + Float64(parts.last?.count ?? 0)
+            if parts.count > 1 { me.append(parts[0]) }
+            if let last = parts.last { others.append(last) }
+        }
+    }, "starting the recorder")
+    try check(AudioDeviceStart(aggregate, proc), "starting the recorder")
+
+    signal(SIGINT, SIG_IGN); signal(SIGTERM, SIG_IGN)
+    let sources = [SIGINT, SIGTERM].map { sig in
+        let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+        source.setEventHandler { CFRunLoopStop(CFRunLoopGetMain()) }
+        source.resume()
+        return source
+    }
+    CFRunLoopRun()
+    sources.forEach { $0.cancel() }
+
+    AudioDeviceStop(aggregate, proc)
+    if let proc { AudioDeviceDestroyIOProcID(aggregate, proc) }
+    writer.sync {
+        me.close(); others.close()
+        if gaps > 0 { FileHandle.standardError.write(Data("dropped buffers: \(gaps)\n".utf8)) }
+    }
+}
+
 // MARK: - Commands
 
 /// A transport type's four-character code, e.g. "bltn" (built-in), "usb ", "blue", "grup" (aggregate).
@@ -282,6 +451,10 @@ usage: clara-audio start <capture device name>
        clara-audio stop <uid or name of the output to restore>
        clara-audio describe <capture device name>
        clara-audio list
+       clara-audio inputs
+       clara-audio check-input <name>…
+       clara-audio tap-available
+       clara-audio record <session folder> <mic name or "default">
 """
 
 do {
@@ -291,6 +464,12 @@ do {
     case "start" where args.count == 2: try start(capture: args[1])
     case "stop" where args.count == 2: try stop(previous: args[1])
     case "describe" where args.count == 2: try describe(capture: args[1])
+    case "inputs" where args.count == 1: try listInputs()
+    case "check-input" where args.count > 1: exit(checkInputs(Array(args.dropFirst())))
+    case "tap-available" where args.count == 1: exit(tapAvailable() ? 0 : 1)
+    case "record" where args.count == 3:
+        guard #available(macOS 14.2, *) else { throw AudioError(message: "process taps need macOS 14.2") }
+        try record(session: args[1], mic: args[2])
     default:
         FileHandle.standardError.write(Data((usage + "\n").utf8))
         exit(2)
