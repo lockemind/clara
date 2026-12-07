@@ -8,29 +8,33 @@ Route the call audio so it can be captured, switch to that route automatically w
 
 ### Requirement: Output is switched while recording
 
-When `SWITCH_OUTPUT` is `true`, `clara start` SHALL build an output device named "Clara Call Output" that plays to both the current system output and `CAPTURE_DEVICE` (the capture device as clock, drift correction on the other), remember the current output in `prev_output` by its device ID, and switch to the new device. Stopping SHALL switch back to `prev_output` and delete "Clara Call Output". No Audio MIDI Setup step SHALL be needed.
+When the call is captured through BlackHole (call-capture) and `SWITCH_OUTPUT` is `true`, `clara start` SHALL build an output device named "Clara Call Output" that plays to both the current system output and `CAPTURE_DEVICE` (the capture device as clock, drift correction on the other), remember the current output in `prev_output` by its device ID, and switch to it. Stopping SHALL switch back to `prev_output` and delete "Clara Call Output".
 
 Verified by: manual
 
 #### Scenario: Headset in use
-- **WHEN** the output is a headset and a recording starts and stops
+- **WHEN** `CAPTURE = "blackhole"`, the output is a headset and a recording starts and stops
 - **THEN** during the recording the output is "Clara Call Output", the user hears the call on the headset and `others.wav` records it; afterwards the output is the headset and "Clara Call Output" no longer exists
 
 #### Scenario: A different headset
-- **WHEN** one call is recorded on a Bluetooth headset and the next on a USB headset
+- **WHEN** `CAPTURE = "blackhole"`, one call is recorded on a Bluetooth headset and the next on a USB headset
 - **THEN** each call is heard on the headset in use at its start, and both are recorded, with no change to the config
 
 #### Scenario: Two outputs with the same name
-- **WHEN** two output devices share the name "DELL U2518D" and the second is the output at start
+- **WHEN** `CAPTURE = "blackhole"`, two output devices share the name "DELL U2518D" and the second is the output at start
 - **THEN** stopping switches back to that second device
 
 #### Scenario: Switching turned off
-- **WHEN** the config sets `SWITCH_OUTPUT = false` and a recording starts
+- **WHEN** `CAPTURE = "blackhole"`, the config sets `SWITCH_OUTPUT = false` and a recording starts
 - **THEN** no device is created, the system output is not changed, and no `prev_output` is written
+
+#### Scenario: Tap capture
+- **WHEN** the call is captured through the tap
+- **THEN** no device is created and the system output is not changed, whatever `SWITCH_OUTPUT` says
 
 ### Requirement: Listing devices
 
-`clara devices` SHALL list the audio input devices the recorder can open, one exact name per line, with the system default marked, under a heading saying they go in `MIC_DEVICE` or `CAPTURE_DEVICE`. It SHALL exit 0 and print no other tool's log or errors.
+`clara devices` SHALL list the audio input devices the recorder in use can open, one exact name per line, with the system default marked, under a heading saying which keys they go in (`MIC_DEVICE`, and `CAPTURE_DEVICE` with BlackHole). It SHALL exit 0 and print no other tool's log or errors.
 
 Verified by: unit, `DeviceListTest`
 
@@ -44,13 +48,17 @@ Verified by: unit, `DeviceListTest`
 
 ### Requirement: Doctor checks the setup
 
-`clara doctor` SHALL check, and print ✓ or ✗ for: ffmpeg, the capture and mic devices, the installed audio helper (when `SWITCH_OUTPUT` is `true`), the installed transcriber, the Whisper model, the speaker model named by `DIARIZATION_MODEL` (when `DIARIZE` is `true`), and the summary providers. A device gets ✓ only when the recorder can open it by that exact name. It SHALL print "All good." or exit 1.
+`clara doctor` SHALL print ✓ or ✗ for: ffmpeg, the mic, the call capture (with the tap: macOS 14.2+ and the audio helper; with BlackHole: the capture device, and the helper when `SWITCH_OUTPUT` is `true`), the installed transcriber, the Whisper model, the speaker model named by `DIARIZATION_MODEL` (when `DIARIZE` is `true`), and the summary providers. A device gets ✓ only when the recorder in use opens it by that exact name. It SHALL print "All good." or exit 1.
 
 Verified by: manual
 
 #### Scenario: BlackHole missing
-- **WHEN** `CAPTURE_DEVICE` is not an available device
+- **WHEN** `CAPTURE = "blackhole"` and `CAPTURE_DEVICE` is not an available device
 - **THEN** doctor prints a ✗ line for it and exits 1
+
+#### Scenario: Tap needs no BlackHole
+- **WHEN** the call is captured through the tap and BlackHole is not installed
+- **THEN** doctor prints no capture-device line and can still print "All good."
 
 #### Scenario: Part of a device's name
 - **WHEN** the config sets `MIC_DEVICE = "MacBook Pro"` and the device is called "MacBook Pro Microphone"
@@ -70,13 +78,17 @@ Verified by: manual
 
 ### Requirement: Doctor names the next call's output
 
-When `SWITCH_OUTPUT` is `true`, `clara doctor` SHALL print, with `·`, which output the next call would be heard on. It SHALL NOT create, delete or switch any audio device, so running it during a call is harmless.
+`clara doctor` SHALL print, with `·`, how the next call is captured: with the tap, that it records every app's sound with no output change; with BlackHole and `SWITCH_OUTPUT` on, which output the call would be heard on. It SHALL NOT create, delete or switch any audio device or tap, so running it during a call is harmless.
 
 Verified by: manual
 
 #### Scenario: Which output the next call uses
-- **WHEN** the system output is "Realtek USB2.0 Audio"
+- **WHEN** `CAPTURE = "blackhole"` and the system output is "Realtek USB2.0 Audio"
 - **THEN** doctor prints `· the next call is heard on "Realtek USB2.0 Audio" and recorded through "BlackHole 2ch"`
+
+#### Scenario: Tap
+- **WHEN** the call is captured through the tap
+- **THEN** doctor prints `· call audio: every app's sound, through a process tap (the output isn't changed)`
 
 ### Requirement: Doctor checks the summary providers
 

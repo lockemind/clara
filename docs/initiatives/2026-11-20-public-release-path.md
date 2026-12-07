@@ -193,6 +193,8 @@ In this order, because the status contract and the providers both sit on the con
 
 *Spike, 2026-12-05 ([process-tap spike](2026-12-05-process-tap-spike.md)): the tap held on every test (headset, AirPods in call mode, call audio only): tone 10.00 s, no cuts, no lost samples, equal track lengths. It survives an output change mid-call; the ~1 s silence at the switch is macOS re-routing the player, which the listener hears too. The API exists from macOS 14.2. Next: the OpenSpec change; a real call through the tap is the owner's check.*
 
+*Phase 5, 2026-12-07 (`native-capture`): the tap is the default capture on macOS 14.2+ (`CAPTURE = "tap"`), recorded by `clara-audio record` on the mic's clock; BlackHole stays as `CAPTURE = "blackhole"` and is installed only before 14.2. Left: the owner's real call through the tap, the system-audio prompt from Clara.app, and that the grant survives the next release's upgrade.*
+
 ### After the first release: a vocabulary Clara learns (OpenSpec changes; decided 2026-12-04)
 
 `PROMPT` (names and jargon passed to Whisper as its `initial_prompt`) is written by hand today. The owner wants Clara to improve it from the calls. In order, each its own change:
