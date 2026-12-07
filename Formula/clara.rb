@@ -9,8 +9,8 @@ class Clara < Formula
   desc "Record calls on macOS and transcribe them on-device (EN/PT, Whisper on MLX)"
   homepage "https://github.com/lockemind/clara"
   # Filled in at each release (ARCHITECTURE §2, "Releasing"): the tag's archive and its checksum.
-  url "https://github.com/lockemind/clara/archive/refs/tags/v0.1.0.tar.gz"
-  sha256 "b2dcf70b460e2d3d0559df44e8cd7cf5489761a54870ebbd37454bd37ec6f15c"
+  url "https://github.com/lockemind/clara/archive/refs/tags/v0.2.0.tar.gz"
+  sha256 "5210ed6b06650c8886a9b9b7ecf6a511f402a7513adf7443811a0a6833c93192"
   license "MIT"
   head "https://github.com/lockemind/clara.git", branch: "main"
 
