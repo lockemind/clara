@@ -79,11 +79,18 @@ def queue_counts(raw: Path) -> tuple[int, int]:
     return pending, failed
 
 
+NO_CALL_AUDIO = {
+    "tap": "no call audio captured so far — is Clara allowed to record system audio? (System Settings → Privacy & Security)",
+    "blackhole": "no call audio captured so far — is the call app's speaker set to the system default?",
+}
+
+
 def warnings(session: Path) -> list[dict[str, str]]:
     found = []
     if track_silent(session / "others.wav"):
-        found.append({"code": "no_call_audio",
-                      "message": "no call audio captured so far — is the call app's speaker set to the system default?"})
+        # How this session captures the call (`clara start` writes it); none = from before the tap.
+        capture = (read(session / "capture") or "blackhole").strip()
+        found.append({"code": "no_call_audio", "message": NO_CALL_AUDIO.get(capture, NO_CALL_AUDIO["blackhole"])})
     if track_silent(session / "me.wav"):
         found.append({"code": "mic_silent",
                       "message": "your mic is recording silence — check the input device and microphone permission"})

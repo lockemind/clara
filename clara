@@ -23,7 +23,7 @@ set -euo pipefail
 APP_DIR="${CLARA_APP_DIR:-$(cd "$(dirname "$(realpath "$0")")" && pwd)}"
 DATA_DIR="${CLARA_DATA_DIR:-$HOME/.local/share/clara}"
 PY="$DATA_DIR/venv/bin/python"
-AUDIO="$APP_DIR/clara-audio"   # builds and removes "Clara Call Output" (clara-audio.swift)
+AUDIO="$APP_DIR/clara-audio"   # records through a process tap; builds "Clara Call Output" for BlackHole (clara-audio.swift)
 
 die()    { echo "clara: $*" >&2; exit 1; }
 # With --json, an error is one JSON object on stdout, built by clara_config.py (ARCHITECTURE §4.4.2).
@@ -45,8 +45,19 @@ restore_output() {
   return 0
 }
 
-# True while a track holds nothing but digital silence: BlackHole got no audio, or the
-# mic delivers zeros (no microphone permission, or an input device that sends nothing).
+# How this call is captured: CAPTURE, except that a tap needs macOS 14.2, which the helper knows.
+# Prints "tap" or "blackhole"; a fallback says so on stderr.
+capture_mode() {
+  if [[ "$CAPTURE" == tap && -x "$AUDIO" ]] && ! "$AUDIO" tap-available; then
+    echo "note: process taps need macOS 14.2; recording through BlackHole" >&2
+    echo blackhole
+  else
+    echo "$CAPTURE"
+  fi
+}
+
+# True while a track holds nothing but digital silence: nothing reached the tap or BlackHole, or
+# the mic delivers zeros (no microphone permission, or an input device that sends nothing).
 track_silent() {
   local f="$1/$2"
   [[ -f "$f" ]] || return 0
@@ -55,14 +66,15 @@ track_silent() {
 
 # Notify once if nothing from the call has been captured a while into the recording.
 watch_silence() {
-  local session="$1"
+  local session="$1" no_call="No call audio captured yet — is the call app's speaker set to the system default?"
+  [[ "$2" == tap ]] && no_call="No call audio captured yet — is Clara allowed to record system audio? (System Settings → Privacy & Security)"
   [[ "$SILENCE_CHECK_SECONDS" -gt 0 ]] || return 0
   (
     trap '' HUP
     sleep "$SILENCE_CHECK_SECONDS"
     [[ "$(cat "$STATE" 2>/dev/null)" == "$session" ]] && is_running "$session" || exit 0
     track_silent "$session" others.wav \
-      && notify "No call audio captured yet — is the call app's speaker set to the system default?"
+      && notify "$no_call"
     track_silent "$session" me.wav \
       && notify "Your mic is recording silence — check the input device and microphone permission"
   ) >/dev/null 2>&1 &
@@ -113,9 +125,13 @@ cmd_start() {
   echo "$summary" >"$session/summary"
   date +%s >"$session/started"
 
-  # Build "Clara Call Output" from the output in use plus the capture device, and switch to it.
-  # The helper recovers a leftover one itself; a failure is warned about and the call still recorded.
-  if [[ "$SWITCH_OUTPUT" == true ]]; then
+  # The tap records every app's sound and changes nothing. For BlackHole, build "Clara Call Output"
+  # from the output in use plus the capture device, and switch to it; the helper recovers a
+  # leftover one itself, and a failure is warned about and the call still recorded.
+  local capture
+  capture=$(capture_mode)
+  echo "$capture" >"$session/capture"
+  if [[ "$capture" == blackhole && "$SWITCH_OUTPUT" == true ]]; then
     local routed
     if [[ ! -x "$AUDIO" ]]; then
       routed="the audio helper is not installed in $APP_DIR — run ./install.sh"
@@ -131,8 +147,12 @@ cmd_start() {
     fi
   fi
 
-  nohup "$PY" "$APP_DIR/record.py" "$session" "$MIC_DEVICE" "$CAPTURE_DEVICE" \
-    >"$session/record.log" 2>&1 &
+  if [[ "$capture" == tap ]]; then
+    nohup "$AUDIO" record "$session" "$MIC_DEVICE" >"$session/record.log" 2>&1 &
+  else
+    nohup "$PY" "$APP_DIR/record.py" "$session" "$MIC_DEVICE" "$CAPTURE_DEVICE" \
+      >"$session/record.log" 2>&1 &
+  fi
   echo $! >"$session/record.pid"
   echo "$session" >"$STATE"
 
@@ -144,7 +164,7 @@ cmd_start() {
   fi
   echo "● Recording $(basename "$session") (summary: $summary) — stop with: clara stop"
   notify "Recording started"
-  watch_silence "$session"
+  watch_silence "$session" "$capture"
 }
 
 cmd_stop() {
@@ -384,32 +404,57 @@ cmd_setup() {
   exec "$PY" "$APP_DIR/clara_setup.py" ${args[@]+"${args[@]}"}
 }
 
-# The recorder's own list, so a listed name is one it opens (record.py --list).
+# True when the tap recorder (the audio helper) opens the mic, not record.py.
+tap_recorder() { [[ "$(capture_mode 2>/dev/null)" == tap && -x "$AUDIO" ]]; }
+
+# The recorder's own list, so a listed name is one it opens (clara-audio inputs, record.py --list).
 cmd_devices() {
-  echo "Audio inputs, by the exact name to use for MIC_DEVICE or CAPTURE_DEVICE"
-  echo "((default) is not part of the name: it marks the input MIC_DEVICE = \"default\" uses):"
-  "$PY" "$APP_DIR/record.py" --list | sed 's/^/  /'
+  if tap_recorder; then
+    echo "Audio inputs, by the exact name to use for MIC_DEVICE"
+    echo "((default) is not part of the name: it marks the input MIC_DEVICE = \"default\" uses):"
+    "$AUDIO" inputs | sed 's/^/  /'
+  else
+    echo "Audio inputs, by the exact name to use for MIC_DEVICE or CAPTURE_DEVICE"
+    echo "((default) is not part of the name: it marks the input MIC_DEVICE = \"default\" uses):"
+    "$PY" "$APP_DIR/record.py" --list | sed 's/^/  /'
+  fi
 }
 
-# True when the recorder opens NAME exactly as written ("default" included).
-device_opens() { "$PY" "$APP_DIR/record.py" --check "$1" >/dev/null 2>&1; }
+# True when the recorder in use opens NAME exactly as written ("default" included).
+device_opens() {
+  if tap_recorder; then "$AUDIO" check-input "$1" >/dev/null 2>&1
+  else "$PY" "$APP_DIR/record.py" --check "$1" >/dev/null 2>&1; fi
+}
 
 doc_ok()   { echo "  ✓ $*"; }
 doc_fail() { echo "  ✗ $*"; bad=1; }
 
 cmd_doctor() {
-  local bad=0 route model_dir
+  local bad=0 route model_dir capture
   if command -v ffmpeg >/dev/null; then doc_ok "ffmpeg"
   else doc_fail "ffmpeg not found — brew install ffmpeg"; fi
 
+  capture=$(capture_mode 2>/dev/null)
+  [[ "$CAPTURE" == tap && "$capture" == blackhole ]] && echo "  · process taps need macOS 14.2: calls are recorded through BlackHole"
+
   # Checked by the recorder itself: ✓ means `clara start` opens it by this exact name.
-  if device_opens "$CAPTURE_DEVICE"; then doc_ok "capture device '$CAPTURE_DEVICE'"
-  else doc_fail "capture device '$CAPTURE_DEVICE' not found — install BlackHole, or log out and back in"; fi
+  if [[ "$capture" == blackhole ]]; then
+    if device_opens "$CAPTURE_DEVICE"; then doc_ok "capture device '$CAPTURE_DEVICE'"
+    else doc_fail "capture device '$CAPTURE_DEVICE' not found — install BlackHole, or log out and back in"; fi
+  fi
   if device_opens "$MIC_DEVICE"; then doc_ok "mic '$MIC_DEVICE'"
   else doc_fail "mic '$MIC_DEVICE' not found — see: clara devices"; fi
 
-  # Reads only: doctor never builds, deletes or switches a device, so it is safe during a call.
-  if [[ "$SWITCH_OUTPUT" == true ]]; then
+  # Reads only: doctor never builds, deletes or switches a device, nor creates a tap, so it is
+  # safe during a call.
+  if [[ "$capture" == tap ]]; then
+    if [[ -x "$AUDIO" ]] && "$AUDIO" inputs >/dev/null 2>&1; then
+      doc_ok "audio helper"
+      echo "  · call audio: every app's sound, through a process tap (the output isn't changed)"
+    else
+      doc_fail "audio helper not installed in $APP_DIR — run ./install.sh"
+    fi
+  elif [[ "$SWITCH_OUTPUT" == true ]]; then
     if [[ -x "$AUDIO" ]] && "$AUDIO" list >/dev/null 2>&1; then
       doc_ok "audio helper"
       route=$("$AUDIO" describe "$CAPTURE_DEVICE" 2>/dev/null) && echo "  · $route"

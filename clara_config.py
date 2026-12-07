@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 SUMMARY_MODES = ("cloud", "local", "off")
+CAPTURE_MODES = ("tap", "blackhole")
 CLOUD_PROVIDERS = ("claude-cli", "anthropic", "openai-compatible")
 LOCAL_PROVIDERS = ("mlx", "openai-compatible")
 # Hosts that are this Mac. Decided by parsing the URL, never by DNS: localhost.example.com is remote.
@@ -32,8 +33,9 @@ REMOVED = {"CALL_OUTPUT": "Clara now builds the call output itself; delete this 
 KEYS: dict[str, tuple[object, object, str]] = {
     "CALLS_DIR": ("path", "~/Calls", "transcripts land here; sessions in .raw/ inside it"),
     "MIC_DEVICE": ("str", "default", 'your mic ("default" = system input), or an exact name from: clara devices'),
-    "CAPTURE_DEVICE": ("str", "BlackHole 2ch", "where the other side's audio is captured"),
-    "SWITCH_OUTPUT": ("bool", True, "build \"Clara Call Output\" and switch to it while recording"),
+    "CAPTURE": (CAPTURE_MODES, "tap", "how the call is recorded: tap (every app's sound, macOS 14.2+) or blackhole"),
+    "CAPTURE_DEVICE": ("str", "BlackHole 2ch", "blackhole only: where the other side's audio is captured"),
+    "SWITCH_OUTPUT": ("bool", True, "blackhole only: build \"Clara Call Output\" and switch to it while recording"),
     "SILENCE_CHECK_SECONDS": ("int", 30, "warn if a track is still silent by then (0 = off)"),
     "MODEL": ("path", "mlx-community/whisper-large-v3-mlx", "Whisper model (Hugging Face name or local folder)"),
     "LANGS": ("str", "en,pt", "languages to choose from, comma-separated"),
@@ -215,7 +217,8 @@ def shell(values: dict[str, object]) -> str:
 
 def template() -> str:
     """The starter config.toml: every key with its default and what it does. SUMMARY is commented
-    out, so a fresh install has made no summary choice until clara setup (or the user) sets it."""
+    out, so a fresh install has made no summary choice until clara setup (or the user) sets it;
+    CAPTURE too, so going back to a version from before it doesn't stop on an unknown key."""
     lines = ["# Clara config (TOML). Strings in quotes, switches true or false.",
              "# A leading ~ in a path is your home folder; $HOME and other variables are not expanded.",
              "# Every key is listed with its default. See README, \"Config\".",
@@ -224,7 +227,7 @@ def template() -> str:
         lines.append(f"# {comment}")
         if default is None:
             lines.append(f'# {key} = "~/.config/clara/voices.json"')
-        elif key == "SUMMARY":
+        elif key in ("SUMMARY", "CAPTURE"):
             lines.append(f"# {key} = {show(default)}")
         else:
             lines.append(f"{key} = {show(default)}")

@@ -220,6 +220,14 @@ class StatusObjectTest(StatusCase):
             "message": "no call audio captured so far — is the call app's speaker set to the system default?",
         }])
 
+    def test_tap_gets_nothing(self):
+        s = self.session(pid=os.getpid(), others=False)
+        (s / "capture").write_text("tap\n")
+        self.assertEqual(self.status()["warnings"], [{
+            "code": "no_call_audio",
+            "message": "no call audio captured so far — is Clara allowed to record system audio? (System Settings → Privacy & Security)",
+        }])
+
     def test_both_tracks_silent(self):
         self.session(pid=os.getpid(), others=False, me=False)
         self.assertEqual([w["code"] for w in self.status()["warnings"]], ["no_call_audio", "mic_silent"])

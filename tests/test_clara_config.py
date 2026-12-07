@@ -21,7 +21,7 @@ import clara_config as cc
 
 HOME = str(Path.home())
 DEFAULTS = {
-    "CALLS_DIR": f"{HOME}/Calls", "MIC_DEVICE": "default", "CAPTURE_DEVICE": "BlackHole 2ch",
+    "CALLS_DIR": f"{HOME}/Calls", "MIC_DEVICE": "default", "CAPTURE": "tap", "CAPTURE_DEVICE": "BlackHole 2ch",
     "SWITCH_OUTPUT": True, "SILENCE_CHECK_SECONDS": 30,
     "MODEL": "mlx-community/whisper-large-v3-mlx", "LANGS": "en,pt", "PROMPT": "",
     "KEEP_AUDIO": False, "DIARIZE": True, "DIARIZATION_MODEL": "pyannote/speaker-diarization-community-1",
@@ -176,6 +176,13 @@ class ConfigErrorTest(ConfigCase):
         self.assertEqual(self.error('SUMMARY = "private"\n'),
                          f"{self.toml}: SUMMARY must be one of cloud, local, off, not 'private'")
 
+    def test_unknown_capture(self):
+        self.assertEqual(self.error('CAPTURE = "loopback"\n'),
+                         f"{self.toml}: CAPTURE must be one of tap, blackhole, not 'loopback'")
+
+    def test_blackhole_capture(self):
+        self.assertEqual(self.load('CAPTURE = "blackhole"\n')["CAPTURE"], "blackhole")
+
     def test_missing_base_url(self):
         self.assertEqual(self.error('SUMMARY_CLOUD_PROVIDER = "openai-compatible"\n'),
                          f"{self.toml}: SUMMARY_CLOUD_BASE_URL is required when SUMMARY_CLOUD_PROVIDER is openai-compatible")
@@ -322,6 +329,12 @@ class TemplateTest(ConfigCase):
         self.assertIn('\n# SUMMARY = "off"\n', text)
         self.assertNotRegex(text, r"(?m)^SUMMARY = ")
         self.assertIs(self.load(text)["SUMMARY_CHOSEN"], False)
+
+    def test_template_leaves_capture_commented(self):
+        # An older Clara stops on keys it doesn't know; a starter config must still work after a rollback.
+        text = cc.template()
+        self.assertIn('\n# CAPTURE = "tap"\n', text)
+        self.assertNotRegex(text, r"(?m)^CAPTURE = ")
 
     def test_template_lists_every_key(self):
         text = cc.template()
