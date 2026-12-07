@@ -4,7 +4,7 @@
 
 - [x] 1.1 Add `inputs` (input devices by name, default marked) and `check-input NAME…` (exit 1 naming each name that isn't exactly one input; `default` always opens) to `clara-audio.swift`; verify `clara-audio inputs` lists the same names as `record.py --list`, and `check-input "MacBook Pro"` exits 1 while `check-input "MacBook Pro Microphone"` exits 0
 - [x] 1.2 Add `tap-available` (exit 0 on macOS 14.2+, via `#available`) and `record SESSION MIC` from the spike: one private aggregate on the mic's clock, a global tap excluding the helper's own process with drift correction, `me.wav`/`others.wav` mono 16-bit with the header sizes patched after each write, stop on SIGTERM/SIGINT, "input device not found: <name>" for an unknown mic; verify it builds with `swiftc -O` and `scripts/check.sh` still passes
-- [ ] 1.3 Tone test of `clara-audio record` alone (after asking whether the owner is on a call): 10 s tone → `scripts/tone-check.py` gives 10.00 s, no cut, equal lengths; SIGKILL after ~10 s → both WAVs open with the right duration
+- [x] 1.3 Tone test of `clara-audio record` alone (after asking whether the owner is on a call): 10 s tone → `scripts/tone-check.py` gives 10.00 s, no cut, equal lengths; SIGKILL after ~10 s → both WAVs open with the right duration
 - [x] 1.4 Update ARCHITECTURE §4.1 (capture: the tap recorder, its aggregate and clock, the fallback) and CLAUDE.md's layout line for `clara-audio`; verify the docs name `record`, `inputs`, `check-input`, `tap-available`
 
 ## 2. Config and the CLI
@@ -23,7 +23,7 @@
 ## 4. Integration
 
 - [x] 4.1 Run the unit tests with `~/.local/share/clara/venv`, `bash -n` on `clara` and `install.sh`, `openspec validate --all --strict`, and `scripts/check.sh`
-- [ ] 4.2 End-to-end with `scripts/test-env.sh` (temp `XDG_CONFIG_HOME`, temp `CALLS_DIR`, `SUMMARY = "off"`), after asking whether the owner is on a call: `clara start --no-summary test`, a 10 s tone, `clara stop` → the output never changed, no "Clara Call Output", `tone-check.py` passes, the session is transcribed; repeat with `CAPTURE = "blackhole"` → the old route works
+- [x] 4.2 End-to-end with `scripts/test-env.sh` (temp `XDG_CONFIG_HOME`, temp `CALLS_DIR`, `SUMMARY = "off"`), after asking whether the owner is on a call: `clara start --no-summary test`, a 10 s tone, `clara stop` → the output never changed, no "Clara Call Output", `tone-check.py` passes, the session is transcribed; repeat with `CAPTURE = "blackhole"` → the old route works
 - [x] 4.3 Stand-in for older macOS: force `tap-available` to fail (a stub helper in the test folder) → `clara start` prints the note and records through BlackHole
 - [ ] 4.4 Update the installed copy with `./install.sh --update` (not during a recording) and check `clara doctor` shows the tap line
 
