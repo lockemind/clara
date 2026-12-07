@@ -214,6 +214,8 @@ Phase 3 gate, 2026-12-04 (53 commits, every tracked file and every added line in
 
 First full CI runs on a clean Mac, 2026-12-04: the first failed 23 command-line tests in `test_clara_status.py`, which since `setup-environment` had quietly used the owner's installed venv in `~/.local/share/clara` (fixed in `5f50f0f`; `scripts/check.sh` now runs the unit tests with an empty `HOME`, so such a dependency fails before a push). The second passed every step in 2 min 26 s, the lock's 122 packages installing in 1 min 19 s. The release `v0.1.0` is unaffected: only the test file was wrong.
 
+`v0.2.0`, 2026-12-07: the menu bar app and native capture. The formula installed from a local tap before the tag (`brew test` passed, no other package changed); CI passed on the tag in 2 min 29 s; the tag's archive, downloaded twice, matched `git archive` of the tag (sha256 `5210ed6b…`).
+
 ## Follow-ups
 
 - ~~Owner: check the employer's position on publishing this before phase 3.~~ Settled 2026-12-04: the owner's own work.
