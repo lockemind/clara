@@ -25,7 +25,7 @@
 - [x] 4.1 Run the unit tests with `~/.local/share/clara/venv`, `bash -n` on `clara` and `install.sh`, `openspec validate --all --strict`, and `scripts/check.sh`
 - [x] 4.2 End-to-end with `scripts/test-env.sh` (temp `XDG_CONFIG_HOME`, temp `CALLS_DIR`, `SUMMARY = "off"`), after asking whether the owner is on a call: `clara start --no-summary test`, a 10 s tone, `clara stop` → the output never changed, no "Clara Call Output", `tone-check.py` passes, the session is transcribed; repeat with `CAPTURE = "blackhole"` → the old route works
 - [x] 4.3 Stand-in for older macOS: force `tap-available` to fail (a stub helper in the test folder) → `clara start` prints the note and records through BlackHole
-- [ ] 4.4 Update the installed copy with `./install.sh --update` (not during a recording) and check `clara doctor` shows the tap line
+- [x] 4.4 Update the installed copy with `./install.sh --update` (not during a recording) and check `clara doctor` shows the tap line
 
 Owner checks
 - A real call (Teams, or Meet in a browser) recorded through the tap from the menu app: the transcript has the other side.

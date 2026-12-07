@@ -43,7 +43,7 @@ install_app_files() {
   chmod +x "$APP_DIR/clara" "$APP_DIR/clara-menu.sh"
   ln -sf "$APP_DIR/clara" "$BIN_DIR/clara"
 
-  echo "→ Audio helper (builds \"Clara Call Output\" during a call)"
+  echo "→ Audio helper (records the call; builds \"Clara Call Output\" for BlackHole)"
   # Built beside the app and moved into place, so a failed build keeps the previous helper.
   swiftc -O "$HERE/clara-audio.swift" -o "$APP_DIR/clara-audio.new"
   mv "$APP_DIR/clara-audio.new" "$APP_DIR/clara-audio"

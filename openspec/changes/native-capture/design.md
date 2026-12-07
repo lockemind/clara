@@ -40,4 +40,8 @@ Updating installs the new helper; the next `clara start` records through the tap
 
 ## Findings & wrong turns
 
-(filled in during apply)
+- **The tap's auto-start held back the mic too.** With `kAudioAggregateDeviceTapAutoStartKey` on (copied from the spike), the aggregate delivered nothing, not even the mic, until some app played sound: a 10 s recording killed in silence left two empty WAVs, and a call's first words before the other side spoke would have been lost. With it off, audio flows about 1 s after start, inside `clara start`'s 1.5 s check. The spike's first run (tone at 0.001 s) was this, not the permission prompt as the spike guessed; the spike's later runs had other audio playing.
+- **The tap records whatever else plays.** During the helper's tone test other audio was playing on the Mac, louder than the tone, so `tone-check.py`'s amplitude span measured 11.64 s. Measured by the 1 kHz band instead, the tone was 9.99–10.00 s, and the longest silent run inside it 0.1 ms. Expected behaviour (README says so), but tone tests on the tap need a quiet Mac or a band measurement.
+- **Results** (macOS 27.2, USB headset output, webcam mic): `clara-audio record` alone: tone 10.00 s, equal tracks; SIGKILL after 10 s left both WAVs readable (9.07 s). `clara start`/`stop` through the tap: output never changed, no `prev_output`, tone 10.00 s with no gaps, both tracks 15.39 s, transcribed. Through BlackHole (`CAPTURE = "blackhole"`): switched to "Clara Call Output" and back, tone 10.00 s, transcribed. Older macOS stand-in (helper whose `tap-available` fails): the note printed, `capture` = `blackhole`, recorded through BlackHole.
+- **Starter config:** `CAPTURE` is commented out in the template, so a rollback to a Clara that doesn't know the key keeps working.
+- **Installed:** `./install.sh --update` re-signed Clara.app (its `Info.plist` changed) with no keychain prompt; `clara doctor` shows the tap line.

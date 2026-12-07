@@ -45,6 +45,7 @@ Pass: tone length within 20 ms of 10 s, no cut over 1 ms inside the tone, no sam
 - The system output wasn't touched: no "Clara Call Output", no BlackHole.
 - With AirPods in call mode the aggregate runs at the mic's 24 kHz, so the call track is resampled to 24 kHz. Whisper reads 16 kHz, so nothing is lost for the transcript.
 - The global tap records every process: notifications, music, and Clara's own start beep land in `others.wav`. Excluding Clara's processes is easy (`stereoGlobalTapButExcludeProcesses:`); tapping only the call app (by process) is possible but brittle, since browsers and call apps spread audio over helper processes.
+- Wrong turn, found in the change that followed (`native-capture`): the first run's late start was not the permission prompt. With the tap's auto-start on, the aggregate delivers nothing, the mic included, until some app plays sound; the later runs had audio playing. Clara's recorder turns auto-start off.
 - Permission: the first tap triggers macOS's system-audio-recording prompt for the responsible app (here the terminal). For Clara.app it would be the app, whose stable signature (ARCHITECTURE §4.4.1) should keep the grant across upgrades like the microphone's; the app's `Info.plist` needs `NSAudioCaptureUsageDescription`.
 - Also seen: a leftover "Clara Call Output" device while not recording, probably from the stop at the end of the owner's test call from Clara.app. Harmless while unused; a native capture removes it entirely.
 
