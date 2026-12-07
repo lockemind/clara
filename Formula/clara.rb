@@ -39,11 +39,11 @@ class Clara < Formula
 
   def caveats
     <<~EOS
-      Clara records the other side of a call through BlackHole, a virtual audio device:
-        brew install --cask blackhole-2ch
-      (log out and back in if it doesn't show up). Then prepare Python, the models and the menu:
+      Prepare Python, the models and the menu bar app:
         clara setup
-      The menu bar item needs SwiftBar (https://swiftbar.app).
+      On macOS older than 14.2, Clara records the other side of a call through BlackHole,
+      a virtual audio device (log out and back in if it doesn't show up):
+        brew install --cask blackhole-2ch
     EOS
   end
 

@@ -12,5 +12,6 @@
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Clara records your side of the call from the microphone. Recordings stay on this Mac.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>Clara records the other side of the call from what your Mac plays. Recordings stay on this Mac.</string>
 </dict>
 </plist>

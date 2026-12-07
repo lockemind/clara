@@ -76,7 +76,12 @@ fi
 
 echo "→ Homebrew packages"
 brew install ffmpeg python@3.12
-brew list --cask blackhole-2ch >/dev/null 2>&1 || brew install --cask blackhole-2ch
+# Calls are recorded through a process tap from macOS 14.2; before that, through BlackHole,
+# whose installer asks for the password.
+macos_minor=$(sw_vers -productVersion | awk -F. '{ printf "%d%03d", $1, $2 }')
+if (( macos_minor < 14002 )); then
+  brew list --cask blackhole-2ch >/dev/null 2>&1 || brew install --cask blackhole-2ch
+fi
 
 install_app_files
 use_repo_hooks
