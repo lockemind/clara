@@ -363,7 +363,9 @@ func record(session: String, mic name: String) throws {
         kAudioAggregateDeviceMainSubDeviceKey: mic.uid,
         kAudioAggregateDeviceIsPrivateKey: 1,
         kAudioAggregateDeviceIsStackedKey: 0,
-        kAudioAggregateDeviceTapAutoStartKey: 1,
+        // Off: with auto-start the aggregate delivered nothing, not even the mic, until some app
+        // played sound, so a call's first words before the other side spoke were lost.
+        kAudioAggregateDeviceTapAutoStartKey: 0,
         kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: mic.uid]],
         kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: tapDescription.uuid.uuidString,
                                            kAudioSubTapDriftCompensationKey: 1]],
