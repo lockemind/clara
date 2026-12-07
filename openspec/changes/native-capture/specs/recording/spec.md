@@ -26,7 +26,7 @@ Verified by: manual
 
 #### Scenario: System audio not allowed
 - **WHEN** `CAPTURE = "tap"` and `others.wav` holds only zeros for the first 30 s
-- **THEN** a notification says no call audio was captured yet and points at System Settings → Privacy & Security → Screen & System Audio Recording
+- **THEN** a notification says no call audio was captured yet and asks whether Clara is allowed to record system audio (System Settings → Privacy & Security)
 
 ### Requirement: Warnings in the status JSON
 

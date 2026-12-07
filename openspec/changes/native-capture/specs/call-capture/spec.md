@@ -6,7 +6,7 @@ How Clara captures the other side of a call: a Core Audio process tap of what th
 
 ### Requirement: The call is captured through a process tap
 
-With `CAPTURE = "tap"` (the default) on macOS 14.2 or later, `clara start` SHALL record the mic to `me.wav` and everything the Mac plays, except Clara's own processes, to `others.wav`, in one process on the mic's clock, both mono 16-bit at the mic's rate. It SHALL NOT change the system output or create any visible audio device.
+With `CAPTURE = "tap"` (the default) on macOS 14.2 or later, `clara start` SHALL record the mic to `me.wav` and everything the Mac plays to `others.wav` (Clara plays no sound of its own), in one process on the mic's clock, both mono 16-bit at the mic's rate. It SHALL NOT change the system output or create any visible audio device.
 
 Verified by: manual (CLAUDE.md recipe: 1 kHz tone, `scripts/tone-check.py`)
 
