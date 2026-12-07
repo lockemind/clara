@@ -9,9 +9,9 @@ Clara works in two phases: during the call it only records, and after the call i
 `clara start` records two separate audio files:
 
 - **Your microphone** (`me.wav`): only you.
-- **The call audio** (`others.wav`): everyone else, captured through BlackHole, a virtual audio device that copies what your speakers play.
+- **The call audio** (`others.wav`): everyone else. macOS lets an app "tap" the sound other apps play, before it reaches your headphones, so Clara records what your Mac plays without changing anything: any headset works, and swapping headsets mid-call doesn't stop the recording. Both files run on your mic's clock, so they stay in step to the sample. macOS asks once whether Clara may record system audio.
 
-To get the call into BlackHole while you still hear it, `clara start` makes a temporary output called "Clara Call Output" that plays to your headphones and BlackHole at once, and switches your Mac to it. It is made from whatever you're listening on right then, so any headset works. `clara stop` switches back and removes it. The one thing you set yourself is the call app's speaker: leave it on the system default.
+On macOS older than 14.2, or if you choose it, the call audio goes through BlackHole instead, a virtual audio device: `clara start` makes a temporary output called "Clara Call Output" that plays to your headphones and BlackHole at once and switches your Mac to it, and `clara stop` switches back and removes it. Then the call app's speaker must stay on the system default.
 
 Because you're on a separate file, Clara always knows which lines are yours ("Me"). After 30 seconds it checks that neither file is pure silence, and warns you if the mic or the call audio isn't coming through.
 

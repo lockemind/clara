@@ -27,11 +27,10 @@ New here? [HOW-IT-WORKS.md](HOW-IT-WORKS.md) explains the whole system in plain 
 brew tap lockemind/clara https://github.com/lockemind/clara
 brew trust lockemind/clara          # Homebrew loads formulae from a tap only once you trust it
 brew install clara
-brew install --cask blackhole-2ch   # the virtual audio device that captures the call; asks for your password
 clara setup
 ```
 
-If BlackHole doesn't show up afterwards, log out and back in.
+On macOS older than 14.2, also install BlackHole, the virtual audio device Clara captures the call through there: `brew install --cask blackhole-2ch` (it asks for your password; log out and back in if it doesn't show up).
 
 `clara setup` prepares everything besides the code, each step only when it is missing: the Python environment in `~/.local/share/clara` (every package at the exact version in `requirements.lock`, checked by hash), a starter `~/.config/clara/config.toml` with every setting at its default ([Config](#config)), the Whisper model, and the menu bar item if [SwiftBar](#from-the-menu-bar) is installed. Then it asks how you want summaries written; until you choose, calls get no summary. Run it again any time: it repairs whatever went missing and lets you change the summary.
 
@@ -41,11 +40,11 @@ To upgrade: `brew upgrade clara`, then `clara setup`. `clara --version` says wha
 
 ## 2. One-time audio setup
 
-The other side's voice has to reach BlackHole while you still hear it. Clara sets that up for each call, so there is one thing to do: in Zoom, Teams, Meet, or Slack, set the speaker to **"Same as system"** (or the system default).
+On macOS 14.2 and later there is nothing to set up. Clara records the other side with a **process tap**: it hears whatever your Mac plays, before it reaches your headphones, so any headset works, the system output is never changed, and switching headsets mid-call doesn't stop the recording. It records every app's sound, so a notification or music playing during the call lands in the recording too.
 
-`clara start` builds an output called **Clara Call Output** from whatever you are listening on (headphones, a USB headset, AirPods, the laptop speakers) plus BlackHole, and switches the system output to it. `clara stop` switches back and deletes it. While it is the output, the volume keys don't work: adjust the volume inside the call app instead. If the output you are using already reaches BlackHole (a Multi-Output Device you built yourself), Clara records through it and changes nothing. To route audio yourself, set `SWITCH_OUTPUT = false`.
+The first recording triggers two macOS prompts for whichever app runs `clara` (Clara's menu bar app, or Terminal or Raycast): the **microphone**, and **recording system audio**. Allow both, ideally with a short test recording before your first real call, since the first seconds go by while macOS asks. If the call audio stays silent, check System Settings → Privacy & Security → Screen & System Audio Recording.
 
-The first recording triggers a macOS microphone permission prompt for whichever app runs `clara`, such as Terminal or Raycast. Allow it.
+**Through BlackHole instead** (`CAPTURE = "blackhole"`, and automatically on macOS older than 14.2): the other side's voice has to reach BlackHole while you still hear it. In Zoom, Teams, Meet, or Slack, set the speaker to **"Same as system"**. `clara start` builds an output called **Clara Call Output** from whatever you are listening on plus BlackHole, and switches the system output to it; `clara stop` switches back and deletes it. While it is the output, the volume keys don't work: adjust the volume inside the call app instead. If the output you are using already reaches BlackHole (a Multi-Output Device you built yourself), Clara records through it and changes nothing. To route audio yourself, set `SWITCH_OUTPUT = false`.
 
 ## 3. Use
 
@@ -57,7 +56,7 @@ clara process               # run/retry transcription in the foreground
 clara import FILE_OR_FOLDER # transcribe recordings made elsewhere (see below)
 clara summarize CALL        # write a call's summary (--private or --cloud; --overwrite to replace one)
 clara setup                 # prepare or repair what Clara needs, then choose the summary after each call
-clara devices               # list audio input names, exactly as MIC_DEVICE and CAPTURE_DEVICE take them
+clara devices               # list audio input names, exactly as MIC_DEVICE (and CAPTURE_DEVICE) take them
 clara doctor                # check the setup: tools, audio devices, models, summary providers
 clara --version             # which version is installed, and from which commit
 ```
@@ -241,6 +240,7 @@ SUMMARY = "local"
 - **`LANGS`**: the languages to choose from ([Languages](#languages)).
 - **`PROMPT`**: names and jargon that Whisper tends to misspell. Keep it short. It doesn't affect which language is chosen, but a long prompt can pull the wording towards itself.
 - **`MIC_DEVICE`**: set this if you use a specific headset mic rather than the system default.
+- **`CAPTURE`**: how the other side is recorded: `"tap"` (the default; macOS 14.2 and later) or `"blackhole"` ([audio setup](#2-one-time-audio-setup)). `CAPTURE_DEVICE` and `SWITCH_OUTPUT` apply only to BlackHole.
 - **`KEEP_AUDIO = true`**: keeps the WAV files instead of deleting them.
 - **`SILENCE_CHECK_SECONDS`**: how long to wait before warning that a track is still silent: no call audio, or a mic that delivers nothing (default `30`, `0` turns it off).
 - **`DIARIZE = false`**: don't tell the remote speakers apart (everyone is "Others"). `DIARIZATION_MODEL` picks the speaker model.
@@ -266,7 +266,7 @@ brew uninstall clara                # or, from source: rm ~/.local/bin/clara
 rm -rf ~/.local/share/clara         # the Python environment (and, from source, the app)
 ```
 
-That leaves your transcripts in `~/Calls`, your settings and known voices in `~/.config/clara`, the models in `~/.cache/huggingface`, and API keys in the Keychain (service `clara`): delete those too if you want them gone. BlackHole stays until `brew uninstall --cask blackhole-2ch`.
+That leaves your transcripts in `~/Calls`, your settings and known voices in `~/.config/clara`, the models in `~/.cache/huggingface`, and API keys in the Keychain (service `clara`): delete those too if you want them gone. BlackHole, if you installed it, stays until `brew uninstall --cask blackhole-2ch`.
 
 ## Development
 

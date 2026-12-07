@@ -16,4 +16,4 @@ Verified by: unit, `ConfigFileTest.test_defaults_without_a_file`
 
 #### Scenario: Unknown capture
 - **WHEN** the config sets `CAPTURE = "loopback"`
-- **THEN** `clara status` prints `clara: <file>: CAPTURE must be "tap" or "blackhole", not "loopback"` and exits 1
+- **THEN** `clara status` prints `clara: <file>: CAPTURE must be one of tap, blackhole, not 'loopback'` and exits 1
